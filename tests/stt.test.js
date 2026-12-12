@@ -81,7 +81,7 @@ test('normalizes invalid STT settings to a safe multilingual selection', () => {
         localTier: 'mini',
         localLanguage: 'auto',
         localModelKey: 'mini-multilingual',
-        geminiModel: 'gemini-2.5-flash',
+        geminiModel: 'gemini-3.5-flash-lite',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -101,7 +101,7 @@ test('normalizes invalid STT settings to a safe multilingual selection', () => {
         localTier: 'mini',
         localLanguage: 'auto',
         localModelKey: 'mini-multilingual',
-        geminiModel: 'gemini-2.5-flash',
+        geminiModel: 'gemini-3.5-flash-lite',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -123,7 +123,7 @@ test('preserves any valid tier through validation', () => {
         localTier: 'zh-light',
         localLanguage: 'auto',
         localModelKey: 'zh-en-light',
-        geminiModel: 'gemini-2.5-flash',
+        geminiModel: 'gemini-3.5-flash-lite',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -159,10 +159,10 @@ test('defaults a fresh config to the LOCAL engine and finish-sound on', () => {
     assert.equal(migrated.localLanguage, 'auto');
 });
 
-test('registry contains the six verified multilingual models', () => {
+test('registry contains the seven verified offline models', () => {
     assert.deepEqual(Object.keys(MODEL_REGISTRY).sort(), [
         'big-multilingual', 'mini-multilingual', 'omni-multilingual',
-        'tiny-multilingual', 'zh-en-big', 'zh-en-light'
+        'parakeet-v3', 'tiny-multilingual', 'zh-en-big', 'zh-en-light'
     ]);
     assert.equal(getModel('omni-multilingual').backend, 'whisper');
     assert.equal(getModel('big-multilingual').backend, 'whisper');

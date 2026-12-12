@@ -1,13 +1,13 @@
 // src/main/ipc.js
 // Typed IPC handler registration connecting renderer requests to backend subsystems.
 
-const { ipcMain, BrowserWindow, clipboard, dialog } = require('electron');
+const { sourceStatus, protectOverride } = require('./gemini-access');
+const { ipcMain, safeStorage, BrowserWindow, clipboard, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const {
  loadConfig,
  saveConfig,
- getApiKeys,
  getSettingsSnapshot,
  getUiLanguage,
  canonicalUserDataPath
@@ -64,16 +64,8 @@ let lastErrorText = '';
  */
 function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  // ─── API Key & STT Config ───────────────────────────────────────────────
- ipcMain.handle('get-api-key-status', () => {
- const envKey = process.env.GEMINI_API_KEY;
- const config = loadConfig();
- const count = getApiKeys().length;
- return {
- hasKey: count > 0,
- count,
- source: (envKey && envKey.trim()) ? 'env' : (config.apiKey || (Array.isArray(config.apiKeys) && config.apiKeys.length) ? 'config' : 'none')
- };
- });
+ ipcMain.handle('get-api-key-status', () =>
+ sourceStatus(loadConfig(), process.env.GEMINI_API_KEY?.trim()));
 
  // Cooldown state for the Gemini failover UI - counts and retry timing
  // only, never key material.
@@ -93,6 +85,14 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  ipcMain.handle('mark-first-run-done', () => {
  saveConfig({ firstRunDone: true });
  return { ok: true };
+ });
+
+ ipcMain.on('prepare-local-recording', (event, active) => {
+ if (event.sender !== windows.mainWindow?.webContents) return;
+ const config = loadConfig();
+ if (config.sttEngine !== 'local') return;
+ if (active === true) sttService.prepareRecording(config.localModelKey, getUiLanguage()).catch(() => {});
+ else if (active === false) sttService.unloadAll().catch(() => {});
  });
 
  ipcMain.handle('get-model-catalog', () => sttService.getCatalog());
@@ -119,7 +119,6 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  alwaysOnTop,
  idleFadeEnabled: settings.idleFadeEnabled !== undefined ? settings.idleFadeEnabled !== false : existing.idleFadeEnabled !== false,
  idleOpacity,
- geminiModel: settings.geminiModel || existing.geminiModel || 'gemini-2.5-flash',
  spacePaste: settings.spacePaste !== undefined ? !!settings.spacePaste : !!existing.spacePaste,
  pasteStyle: settings.pasteStyle === 'toast' ? 'toast' : (settings.pasteStyle !== undefined ? 'bubble' : (existing.pasteStyle === 'toast' ? 'toast' : 'bubble')),
  pasteKey: typeof settings.pasteKey === 'string' && settings.pasteKey.length > 0 && settings.pasteKey.length <= 12
@@ -145,7 +144,8 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  if (alwaysOnTop) windows.mainWindow.setAlwaysOnTop(true, 'screen-saver');
  else windows.mainWindow.setAlwaysOnTop(false);
  }
- if (stt.sttEngine !== 'local' || effectiveEcoMode) await sttService.unloadAll();
+ if (stt.sttEngine !== existing.sttEngine || stt.localTier !== existing.localTier ||
+ (effectiveEcoMode && existing.ecoMode === false)) await sttService.unloadAll();
  await broadcastSettingsChanged(sttService, updateTray);
  return { success: true };
  });
@@ -210,7 +210,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  // Re-reads GEMINI_API_KEY from the live Windows environment (registry)
  // and refreshes process.env, so a key changed in System Properties while
  // the app runs is picked up the next time settings opens. The renderer
- // calls this at the top of every settings refresh. Returns booleans only.
+ // calls this when opening settings. Returns booleans only.
  ipcMain.handle('refresh-env-api-key', () => {
  const result = refreshGeminiApiKeyFromEnvironment();
  if (result.changed) {
@@ -220,21 +220,23 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  return result;
  });
 
- ipcMain.handle('save-api-key', async (event, newKey) => {
- const list = (Array.isArray(newKey) ? newKey : [newKey])
- .map(k => String(k || '').trim())
- .filter(k => k.length > 0 && k.length <= 512);
- const uniqueKeys = [...new Set(list)];
- const success = saveConfig({ apiKey: uniqueKeys[0] || '', apiKeys: uniqueKeys });
+ async function changeOverride(event, encryptedApiKeys) {
+ if (event.sender !== windows.settingsWindow?.webContents) return { success: false };
+ const success = saveConfig({
+ encryptedApiKeys, apiKey: undefined, apiKeys: undefined,
+ modelCooldowns: {}, keyCooldowns: {}
+ }, { immediate: true });
  if (success) await broadcastSettingsChanged(sttService, updateTray);
  return { success };
+ }
+
+ ipcMain.handle('save-api-key', (event, value) => {
+ if (event.sender !== windows.settingsWindow?.webContents) return { success: false };
+ const encrypted = protectOverride(value, safeStorage);
+ return encrypted ? changeOverride(event, encrypted) : { success: false };
  });
 
- ipcMain.handle('remove-api-key', async () => {
- const success = saveConfig({ apiKey: '', apiKeys: [] });
- if (success) await broadcastSettingsChanged(sttService, updateTray);
- return { success };
- });
+ ipcMain.handle('remove-api-key', event => changeOverride(event, undefined));
 
  // ─── Audio Transcription ────────────────────────────────────────────────
  ipcMain.handle('transcribe-audio', async (event, request) => {
@@ -300,7 +302,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  try {
  const cfg = loadConfig();
  const safe = { ...cfg };
- delete safe.apiKey; delete safe.apiKeys;
+ delete safe.apiKey; delete safe.apiKeys; delete safe.encryptedApiKeys;
  for (const k of Object.keys(safe)) if (/key|token|secret/i.test(k)) safe[k] = '[REDACTED]';
  let tail = '';
  try {

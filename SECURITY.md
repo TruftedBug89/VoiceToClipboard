@@ -1,21 +1,15 @@
-# Security Policy
+# Security and privacy
 
-## Reporting a vulnerability
-Please email the maintainer or open a **private** security advisory on GitHub; do not open a public issue for security reports. Include steps to reproduce and, if possible, a sanitized `app.log` (use **Settings → Copy diagnostics**, which already redacts secrets).
+Please report suspected vulnerabilities privately to the maintainer. Include the app version, Windows version, reproduction steps and expected behavior. Leave out personal recordings, transcripts, configuration files and credentials.
 
-## What we never do
-- We never log, print, transmit, or store your `GEMINI_API_KEY` anywhere other than the local `config.json` (or the environment). Log output is run through a redaction sanitizer.
-- We never commit or bundle model archives, installers, or your config.
+## Data handling
 
-## Why Windows / SmartScreen may warn
-VoiceToClipboard is distributed as an **unsigned / self-signed** binary. SmartScreen's warning is reputation-based, not a malware verdict. Ways to reduce or eliminate prompts:
+- Local speech recognition runs on the computer after a model download. The installer does not bundle model weights.
+- Gemini sends recorded audio and the transcription instruction to Google. The main process authenticates the request. The renderer receives source status and counts without receiving saved values.
+- Settings encrypts new Gemini overrides with [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage). On Windows, other programs running as the same user may still be able to access protected data. A portable copy may require re-entry on another computer or user account.
+- Older builds may have stored app entries in plain text. Saving a replacement removes those entries from the active configuration. Old backups may still contain them.
+- Saved audio and transcript history are optional local files. Treat them as sensitive. The last recording remains available in memory for retry, and clipboard history is controlled by Windows.
 
-1. **Code-sign the releases.** An Authenticode (OV or EV) certificate applied to the installer and `*.exe`s is the single most effective fix - it replaces "Unknown publisher" with your publisher name and, for EV certs, builds SmartScreen reputation fast.
-- electron-builder picks up a cert automatically if set via env (do not commit it):
- `CSC_LINK` (path to `.pfx`) and `CSC_KEY_PASSWORD`, or via a Windows cert in the user store.
-2. **Build reputation for unsigned releases.** More downloads of a *stable, unchanged* signed-with-nothing binary slowly whiten it; re-signing or bumping resets it. **Avoid tiny metadata churn between releases** so the same binary accumulates reputation.
-3. **Ship `SHA256SUMS.txt`** so users can verify the exact bytes; some AVs are less aggressive when users/IT can confirm provenance.
-4. **Install to user-writable paths** (this app uses per-user NSIS, no admin prompt), which reduces heuristic suspicion vs. system-level installers.
-5. **Submit false positives** to Microsoft and to the specific AV vendors once signed - unsigned binaries are the #1 cause of heuristic flags.
+## Distribution
 
-> Best path: obtain an Authenticode code-signing certificate and set `CSC_LINK`/`CSC_KEY_PASSWORD` in CI secrets; the existing `npm run build` will sign automatically.
+Download binaries from [GitHub Releases](https://github.com/TruftedBug89/VoiceToClipboard/releases) and check the release notes for signing and checksum information. If Windows shows an unexpected publisher or a warning, verify the file source before running it.

@@ -49,6 +49,7 @@ function readWindowsEnvVar(name) {
  * call. Returns only status booleans - never key material.
  * @returns {{changed: boolean, found: boolean}}
  */
+let lastRegistryValue;
 function refreshGeminiApiKeyFromEnvironment() {
  const before = process.env.GEMINI_API_KEY || '';
  // Off Windows there is no registry to consult; never delete the live
@@ -57,11 +58,13 @@ function refreshGeminiApiKeyFromEnvironment() {
  const fresh = readWindowsEnvVar('GEMINI_API_KEY');
  if (fresh) {
  process.env.GEMINI_API_KEY = fresh;
- } else {
+ lastRegistryValue = fresh;
+ } else if (lastRegistryValue && before === lastRegistryValue) {
+ lastRegistryValue = undefined;
  delete process.env.GEMINI_API_KEY;
  }
  const after = process.env.GEMINI_API_KEY || '';
- return { changed: before !== after, found: !!fresh };
+ return { changed: before !== after, found: !!after };
 }
 
 module.exports = {

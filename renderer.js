@@ -12,13 +12,11 @@
         if (document.getElementById('settings-modal')?.classList.contains('active')) {
             await window.VTC.settings.refreshSettingsUi(snapshot);
         }
-        await window.VTC.settings.checkApiKeyStatus();
+        if (!document.body.classList.contains('settings-window')) await window.VTC.settings.checkApiKeyStatus(snapshot);
     });
 
     window.api?.on('models-changed', async () => {
-        await window.VTC.settings.loadModelCatalog();
-        await window.VTC.settings.checkModelStatus();
-        await window.VTC.settings.checkApiKeyStatus();
+        if (document.body.classList.contains('settings-window')) await window.VTC.settings.loadModelCatalog();
     });
 
     window.api?.on('toggle-recording', () => {
@@ -93,22 +91,21 @@
 
             if (isSettingsWindow) {
                 await window.VTC.settings.loadModelCatalog().catch(() => {});
-                await window.VTC.settings.checkApiKeyStatus().catch(() => {});
+
                 // The modal was pre-activated above for instant first paint,
                 // so openSettings() would early-return on its active check
                 // and skip ALL field syncing (engine groups, tier values,
                 // checkboxes, history). Refresh directly instead - this is
                 // what actually populates the offline-models view.
-                await window.VTC.settings.refreshSettingsUi().catch((e) => {
+                await window.VTC.settings.refreshSettingsUi(snapshot).catch((e) => {
                     console.error('[render] settings refresh failed:', e);
                 });
                 document.getElementById('close-modal-btn')?.focus?.();
                 return;
             }
 
-            // Non-blocking background catalog and key checks for widget
-            window.VTC.settings.loadModelCatalog().catch(() => {});
-            window.VTC.settings.checkApiKeyStatus().catch(() => {});
+            // Only settings needs the full model catalog.
+            window.VTC.settings.checkApiKeyStatus(snapshot).catch(() => {});
 
             window.VTC.visualizer.startVisualizer();
 

@@ -176,7 +176,6 @@ window.VTC = window.VTC || {};
             isCalibrating = false;
             if (calibrateFeedback) calibrateFeedback.style.color = '';
             stopSettingsMicPreview();
-            startSettingsMicPreview();
         };
 
         autoCalibrateBtn.disabled = true;

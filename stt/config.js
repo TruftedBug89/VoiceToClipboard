@@ -1,9 +1,12 @@
 const CONFIG_VERSION = 6;
-const VALID_TIERS = new Set(['tiny', 'mini', 'zh-light', 'light', 'big', 'zh-big']);
+const VALID_TIERS = new Set(['tiny', 'mini', 'parakeet', 'zh-light', 'light', 'big', 'zh-big']);
 const WIDGET_STYLES = ['crimson', 'ocean', 'aurora', 'terminal'];
 const VALID_OUTPUT_MODES = new Set(['clipboard', 'bubble', 'toast', 'autotype']);
 const VALID_AUTOTYPE_METHODS = new Set(['unicode', 'paste']);
-const VALID_GEMINI_MODELS = new Set(['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']);
+const GEMINI_MODELS = Object.freeze(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite']);
+function resolveGeminiModel(value) {
+ return GEMINI_MODELS.includes(value) ? value : GEMINI_MODELS[0];
+}
 
 function resolveOutputMode(input = {}) {
  if (VALID_OUTPUT_MODES.has(input.outputMode)) {
@@ -47,16 +50,17 @@ function systemRamGB() {
  return 8;
 }
 
-// RAM-based recommendation ladder (multilingual registry backends):
-// ≤ 4 GB -> Tiny (moonshine, ~290 MB RAM)
-// > 4 GB -> Mini (FastConformer Transducer, ~270 MB RAM) - ultra-fast recommended default
-function recommendedTierForRam(ramGB) {
+// The low-memory English model cannot transcribe Spanish.
+function recommendedTierForRam(ramGB, language = 'en') {
+ if (language === 'zh') return 'zh-light';
+ if (language === 'es') return 'mini';
  if (ramGB <= 4) return 'tiny';
  return 'mini';
 }
 
-// Multilingual-only registry: tiers map 1:1 to models, no language selection.
+// Offline registry: tiers map 1:1 to models, no language selection.
 function deriveLocalModelKey(localTier) {
+ if (localTier === 'parakeet') return 'parakeet-v3';
  if (localTier === 'tiny') return 'tiny-multilingual';
  if (localTier === 'mini') return 'mini-multilingual';
  if (localTier === 'zh-light') return 'zh-en-light';
@@ -114,6 +118,7 @@ function migrateConfig(input = {}) {
 
  return {
  ...config,
+ geminiModel: resolveGeminiModel(config.geminiModel),
  configVersion: CONFIG_VERSION,
  sttEngine,
  localTier,
@@ -143,7 +148,7 @@ function validateSttConfig(input = {}) {
  localTier,
  localLanguage: 'auto',
  localModelKey: deriveLocalModelKey(localTier),
- geminiModel: VALID_GEMINI_MODELS.has(settings.geminiModel) ? settings.geminiModel : 'gemini-2.5-flash',
+ geminiModel: resolveGeminiModel(settings.geminiModel),
  ecoMode: settings.ecoMode !== false,
  playFinishSound: settings.playFinishSound !== false,
  saveRecordings: typeof settings.saveRecordings === 'boolean' ? settings.saveRecordings : false,
@@ -160,6 +165,7 @@ function validateSttConfig(input = {}) {
 }
 
 module.exports = {
+ GEMINI_MODELS, resolveGeminiModel,
  CONFIG_VERSION,
  WIDGET_STYLES,
  deriveLocalModelKey,

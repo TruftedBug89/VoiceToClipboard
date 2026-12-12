@@ -1,130 +1,75 @@
-<p align="center">
- <img src="build/icon.png" width="128" alt="VoiceToClipboard icon">
-</p>
-
+<p align="center"><img src="build/icon.png" width="88" alt=""></p>
 <h1 align="center">VoiceToClipboard</h1>
+<p align="center">Dictate into any Windows app. Run speech recognition on your computer or use Gemini.</p>
 
-> Made for everything - but built with **vibe coders** in mind. 🎙️→📋
+[![Windows CI](https://github.com/TruftedBug89/VoiceToClipboard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TruftedBug89/VoiceToClipboard/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/TruftedBug89/VoiceToClipboard)](https://github.com/TruftedBug89/VoiceToClipboard/releases/latest)
+[![License](https://img.shields.io/github/license/TruftedBug89/VoiceToClipboard)](LICENSE)
 
-> A lightweight, always-on-top Windows widget that turns microphone speech into clipboard text.
+**[Download for Windows x64](https://github.com/TruftedBug89/VoiceToClipboard/releases/latest)** · [Model guide and CPU tests](docs/MODELS.md) · [Report a bug](https://github.com/TruftedBug89/VoiceToClipboard/issues/new)
 
-![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
-![Electron](https://img.shields.io/badge/Electron-v43.2.0-brightgreen.svg)
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
+The installer creates Start menu and desktop shortcuts. The portable executable runs without installation. Check the release tag for the features in your download. This page describes the 5.1.0 source tree.
 
-> [!NOTE]
-> **Project Status:** 🟢 **Official Release - v5.0.0** 
-> *This status must not be changed by AI unless explicitly instructed by the repository owner.*
+## Make your first recording
 
-## Highlights
+1. Open **Settings → Transcription → On this device** and download a model. Start with **FastConformer** for English and Spanish or **SenseVoice** for Mandarin and English.
+2. Open **Recording** to choose and test your microphone. If automatic stopping cuts you off, increase the silence interval or turn auto-stop off.
+3. Press **Ctrl + Alt + V** to start and again to finish. You can also click the floating microphone. Press **Esc** to cancel.
+4. Paste with **Ctrl + V**. Under **Output**, you can instead type at the cursor, show a quick-paste bubble or use a Windows notification.
 
-- Global recording shortcut, customizable in Settings.
-- Click-to-record, click again to submit, or press `Esc` to cancel.
-- Gemini cloud transcription with automatic 5-model fallback (rate-limited models are remembered and skipped until the next day).
-- **Six local offline models** - automatic language detection with no language setting (Tiny is English-focused; the rest are multilingual/bilingual):
-- **Tiny · Zipformer Transducer INT8** (~293 MB) and **Mini · FastConformer Transducer 10 languages** (~102 MB) - tiny footprint, instant low-RAM wake.
-- **Chinese + English (Light) · SenseVoice** (~158 MB, ~400 MB RAM) and **Chinese + English (Big) · FireRedASR2** (~496 MB, ~1.1 GB RAM) - mainly Mandarin, plus English.
-- **Light · Whisper Small INT8** (~610 MB, ~550 MB RAM) - the default pick; 99+ languages, high accuracy.
-- **Big · Whisper Turbo INT8** (~538 MB, ~950 MB RAM) - max precision, distilled 4-layer decoder.
-- Audio capture uses the native Web Audio API and `MediaRecorder`; no ffmpeg or sox dependency is required.
-- Click-through transparent areas, drag-to-move interaction, system tray controls, visual feedback, silence auto-stop, and idle fade.
-- Frameless, restyled Settings window with a custom drag bar and minimize/close controls.
-- Auto-Stop includes a live mic meter, a **Reset** button, and a configurable **Auto-Calibrate** that measures room noise then speech (2–5 s per phase) and picks a robust percentile-based threshold.
+Drag the microphone to move it. Use the tray menu to reset its position. Settings and shortcuts are available in English, Spanish and simplified Chinese.
 
-## Controls
+![Transcription settings with FastConformer selected](docs/transcription.png)
 
-| Action | Shortcut / Control |
-| :--- | :--- |
-| Start recording | Global shortcut or click the mic |
-| Finish and transcribe | Global shortcut or click the mic again |
-| Cancel | `Esc` or the stop button |
-| Move the widget | Hold the mic and drag |
-| Open settings | Hover the top strip / record button and click the gear, or use the tray |
-| Quit | Hover the widget and click `X`, or use the tray |
+## Choose a speech model
 
-## Install
+| For | Start with | Download |
+| --- | --- | ---: |
+| English and Spanish on a laptop | FastConformer INT8 | 102 MiB |
+| Punctuation and capitalization across 25 European languages | Parakeet TDT 0.6B v3 | 465 MiB |
+| Mandarin, Cantonese, English, Japanese or Korean | SenseVoice | 158 MiB |
+| Mandarin and English with more memory available | FireRedASR2 CTC | 496 MiB |
+| English only | Zipformer | 293 MiB |
+| Dictation with a preferred language | Whisper Small or Turbo | 610 or 538 MiB |
 
-### Recommended: download the executable
+Download sizes are approximate. Whisper follows the interface language. The other multilingual models can recognize supported languages without changing the interface. For several short recordings in a row, turn off **Release memory after dictation** to keep the model ready for 20 seconds.
 
-Grab the ready-to-run build from the [Releases page](https://github.com/TruftedBug89/VoiceToClipboard/releases):
+Local transcription works offline after the initial download. Models are downloaded separately and verified against pinned checksums. Their publishers set the license terms.
 
-- **`VoiceToClipboard.exe`** - unpacked app, no installer needed; just download and run.
-- **`VoiceToClipboard-Setup-*.exe`** - NSIS installer that adds a Start-menu shortcut.
+## Use Gemini
 
-No Node.js, no npm, no dependencies. The app is a single Windows executable (x64, Windows 10/11).
+Open **Settings → Transcription → Gemini cloud**. Choose a preferred model. The app can try another listed model if a request fails. Audio goes to Google and your account's usage limits and pricing apply.
 
-The API key (only needed for Gemini cloud transcription) can be supplied through the `GEMINI_API_KEY` environment variable or saved through Settings; environment variables take precedence. Keys are never sent to the renderer or printed intentionally.
+- With **GEMINI_API_KEY** configured in Windows, the app uses it automatically unless you saved an override.
+- To use a different account for this app, enter a replacement and select **Save key**. The field clears after saving. New overrides use [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) under your Windows account.
+- Select **Remove override and use Windows** to go back. Saving or removing an override leaves Windows settings unchanged. Saving a replacement also replaces any legacy app entries.
 
-### Alternative: run from source
+[View Gemini settings](docs/gemini.png) · [Google AI Studio](https://aistudio.google.com/apikey) · [Gemini model availability](https://ai.google.dev/gemini-api/docs/deprecations)
 
-For developers or the curious - npm is **not required** to use the app, but if you want to hack on it:
+## Privacy and storage
 
-```bash
-git clone https://github.com/TruftedBug89/VoiceToClipboard.git
-cd VoiceToClipboard
-npm install
+Transcript history and audio file saving are separate, opt-in controls in **Storage**. The widget keeps the last recording in memory for retries. Windows clipboard history and sync follow your Windows settings. If you enable automatic typing, check which app has focus before you finish dictating.
+
+## Run and verify
+
+Use Windows x64 with Node.js 24 and npm. From a checkout, run the following commands.
+
+```powershell
+npm ci
 npm start
 ```
 
-Requires Node.js 18+ and Windows 10/11.
+Windows CI runs the same checks available locally.
 
-## Local offline models
-
-Select **Offline Models** in Settings, pick one of the six models from the **Offline Local Models** list, then download the verified model package. The Settings panel shows a model card with the exact download size, RAM estimate, license, and installation state, plus a single **Download & Activate** button with inline progress (no separate modal). Installed models can be removed from the same card. Model data is stored outside the installed application under the canonical Electron user-data directory's `models` folder and is not committed or bundled into releases.
-
-> **Downloads:** `.tar.bz2` model packages are decompressed with `unbzip2-stream` before extraction - the npm `tar` package alone cannot decode bzip2 archives (older builds failed with `invalid base256 encoding`). Extraction keeps only the files the app actually loads (INT8 weights, tokens), skipping the fp32 duplicates bundled in Whisper-style archives. If the GitHub release download fails on your network (TLS resets), every model except `mini-multilingual` automatically falls back to per-file downloads from its HuggingFace mirror.
-
-| Model | Languages (auto) | Download | RAM while loaded |
-| :--- | :--- | :--- | :--- |
-| Tiny · Zipformer Transducer INT8 | English | ~293 MB | ~180 MB |
-| Mini · FastConformer Transducer | 10 languages (EN/DE/ES/FR/IT/PL/RU/UK/HR/BE) | ~102 MB | ~270 MB |
-| Chinese + English (Light) · SenseVoice | Mandarin, English, Cantonese, Japanese, Korean | ~158 MB | ~400 MB |
-| Light · Whisper Small INT8 | 99+ languages | ~610 MB | ~550 MB |
-| Big · Whisper Turbo INT8 | 99+ languages | ~538 MB | ~950 MB |
-| Chinese + English (Big) · FireRedASR2 | Mandarin + English (code-switching) | ~496 MB | ~1.1 GB |
-
-All six models detect the language automatically - there is no language setting. The RAM figures are conservative worst-case estimates (peak during transcription plus headroom), so a model that measures ~400 MB at rest is listed around ~550 MB. Model packages carry their own licenses; review the source and license information before redistributing them.
-
-Every model above was downloaded through the real install pipeline and verified live on Windows x64 (English/Spanish samples; Mandarin samples for the Chinese+English pair) - all six transcribe correctly.
-
-Gemini remains the recommended cloud option when a local model is unavailable or when broader language coverage is needed.
-
-## Building from source
-
-Build an unpacked app:
-
-```bash
-npm run pack
-```
-
-Build the Windows installer:
-
-```bash
-npm run build
-```
-
-Both commands write to the single canonical `dist/` directory as configured in `package.json`. Use `npm run clean:dist` to remove only that generated output. Generated installers, blockmaps, model archives, logs, and unpacked build output belong in GitHub Releases or local ignored directories, not in Git.
-
-Regenerate the icon with:
-
-```bash
-npm run icon
-```
-
-## Development checks
-
-```bash
+```powershell
 npm test
 npm run check
 npm run check:i18n
-npm audit --omit=dev
+npm run test:settings
 ```
 
-The tests cover model-key selection, legacy config migration, PCM/WAV validation, registry integrity, model-cache path safety, and secret redaction. Full model validation additionally requires Windows x64 and downloading the relevant model archives.
+The Electron smoke test exercises the actual settings renderer with simulated IPC replies. It checks all three locales, model selection, narrow windows and the Gemini override field. It denies microphone requests and makes no cloud requests. [Offline sample results and limitations](docs/MODELS.md) are documented separately.
 
-The local inference layer uses a common main-process service and normalized IPC contract. Every backend (Moonshine, NeMo transducer, SenseVoice, Whisper, FireRedASR CTC) has its own adapter branch because their model formats and decoder APIs differ.
+Use `npm run pack` for an unpacked app or `npm run build` for the installer and portable executable in `dist/`.
 
-## License
-
-The application source is distributed under the MIT License. See [`LICENSE`](LICENSE). Model licenses remain those of their respective publishers.
+[Architecture and IPC](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

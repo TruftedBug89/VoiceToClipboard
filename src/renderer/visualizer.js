@@ -1,10 +1,5 @@
 // src/renderer/visualizer.js
-// Faithful port of the v4.1.1 always-running visualizer into the modular renderer.
-// v4.1.1 behavior preserved: a single requestAnimationFrame loop driven once at
-// init (paused only when the document is hidden); intensity reacts to
-// isRecordingNow (live analyser) vs ambient idle; OLD v4.1.1 palette; no
-// transcribing-state or reduced-motion special-casing.
-
+// Draw at full speed during capture and limit ambient canvas work on laptops.
 window.VTC = window.VTC || {};
 
 (function () {
@@ -29,6 +24,8 @@ window.VTC = window.VTC || {};
     let animationFrameId = null;
     let analyserDataArray = null;
     let vizErrLogged = false;
+    let lastPaint = -Infinity;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     // v4.1.1 palette.
     function getStyleColors(style) {
@@ -64,8 +61,12 @@ window.VTC = window.VTC || {};
     function drawVisualizer() {
         if (isSettingsWindow || !canvasCtx) return;
         try {
-            if (!visualizerStartTime) visualizerStartTime = performance.now();
-            const elapsed = (performance.now() - visualizerStartTime) / 1000;
+            const now = performance.now();
+            const interval = reduceMotion.matches ? 250 : window.VTC?.recording?.isRecording ? 16 : 66;
+            if (now - lastPaint < interval) return;
+            lastPaint = now;
+            if (!visualizerStartTime) visualizerStartTime = now;
+            const elapsed = reduceMotion.matches ? 0 : (now - visualizerStartTime) / 1000;
 
             canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
             const centerX = canvas.width / 2;

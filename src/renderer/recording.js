@@ -255,7 +255,9 @@ window.VTC = window.VTC || {};
             }
 
             if (!sttConfig || sttConfig.playFinishSound !== false) window.VTC?.audio?.playBeep(880, 0.08);
-            stream = await window.VTC?.audio?.getMicStream();
+            // The widget has a separate renderer from the device selector.
+            window.VTC.audio.micDeviceId = sttConfig?.micDeviceId || '';
+            stream = await window.VTC.audio.getMicStream();
 
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             if (audioCtx.state === 'suspended') {
@@ -274,6 +276,7 @@ window.VTC = window.VTC || {};
             mediaRecorder.onerror = () => {
                 if (sessionId !== recordingSessionId) return;
                 cancelPending = true;
+                window.api?.prepareLocalRecording?.(false);
                 isRecording = false;
                 stopVadSampling();
                 window.VTC?.visualizer?.stopVisualizer();
@@ -343,6 +346,7 @@ window.VTC = window.VTC || {};
                         for (let i = 0; i < float32Pcm.length; i++) sumSq += float32Pcm[i] * float32Pcm[i];
                         const rms = float32Pcm.length ? Math.sqrt(sumSq / float32Pcm.length) : 0;
                         if (rms < 0.0004) {
+                            window.api?.prepareLocalRecording?.(false);
                             lastAudio = null;
                             isStartingRecording = false;
                             if (micBtn) micBtn.classList.remove('transcribing');
@@ -424,6 +428,7 @@ window.VTC = window.VTC || {};
             };
 
             mediaRecorder.start();
+            if (sttConfig?.sttEngine === 'local') window.api?.prepareLocalRecording?.(true);
             isStartingRecording = false;
             isRecording = true;
             startVadSampling();
@@ -501,6 +506,7 @@ window.VTC = window.VTC || {};
         }
 
         if (cancel) {
+            window.api?.prepareLocalRecording?.(false);
             setStatus('dim', 'CANCELLED');
             setTimeout(() => { if (!isRecording) hideStatus(); }, 1400);
         } else {

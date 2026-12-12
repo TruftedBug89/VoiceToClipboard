@@ -3,9 +3,9 @@ const test = require('node:test');
 const { MODEL_REGISTRY, getModel, getModelKey } = require('../stt/model-registry');
 const { sanitizeErrorMessage } = require('../stt/error-sanitizer');
 
-test('registry has six auto-language models with licenses and urls', () => {
+test('registry has seven offline models with licenses and urls', () => {
     const keys = Object.keys(MODEL_REGISTRY);
-    assert.equal(keys.length, 6);
+    assert.equal(keys.length, 7);
     for (const k of keys) {
         const m = MODEL_REGISTRY[k];
         const src = JSON.stringify(m);
@@ -15,7 +15,7 @@ test('registry has six auto-language models with licenses and urls', () => {
 });
 
 test('getModelKey maps every tier to a registered key', () => {
-    for (const tier of ['tiny', 'mini', 'zh-light', 'light', 'big', 'zh-big']) {
+    for (const tier of ['tiny', 'mini', 'parakeet', 'zh-light', 'light', 'big', 'zh-big']) {
         assert.ok(getModel(getModelKey(tier)), `tier ${tier} resolves to a model`);
     }
     assert.equal(getModelKey('bogus'), 'omni-multilingual');

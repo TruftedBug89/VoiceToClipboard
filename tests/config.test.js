@@ -17,7 +17,7 @@ test('WIDGET_STYLES single source of truth exports expected four styles', () => 
 test('validateSttConfig coerces engine/model/tier to safe defaults', () => {
     const v = validateSttConfig({ sttEngine: 'nope', geminiModel: 'evil-model', localTier: 'huge', widgetStyle: 'unknown' });
     assert.equal(v.sttEngine, 'local');
-    assert.equal(v.geminiModel, 'gemini-2.5-flash');
+    assert.equal(v.geminiModel, 'gemini-3.5-flash-lite');
     assert.equal(v.localLanguage, 'auto');
     assert.equal(typeof v.localModelKey, 'string');
     assert.equal(v.ecoMode, true);
@@ -27,9 +27,9 @@ test('validateSttConfig coerces engine/model/tier to safe defaults', () => {
 });
 
 test('validateSttConfig accepts gemini engine + valid model, terminal widgetStyle, and validates saveRecordings boolean', () => {
-    const v = validateSttConfig({ sttEngine: 'gemini', geminiModel: 'gemini-2.5-pro', saveRecordings: true, widgetStyle: 'terminal' });
+    const v = validateSttConfig({ sttEngine: 'gemini', geminiModel: 'gemini-3.8-flash', saveRecordings: true, widgetStyle: 'terminal' });
     assert.equal(v.sttEngine, 'gemini');
-    assert.equal(v.geminiModel, 'gemini-2.5-pro');
+    assert.equal(v.geminiModel, 'gemini-3.8-flash');
     assert.equal(v.saveRecordings, true);
     assert.equal(v.widgetStyle, 'terminal');
 });

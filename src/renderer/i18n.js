@@ -148,22 +148,10 @@ window.VTC = window.VTC || {};
             el.setAttribute('aria-label', hint);
         });
 
-        const recoNote = document.getElementById('model-reco-note');
-        if (recoNote) {
-            const reco = '<span class="text-gold">' + t('models.recommended') + '</span>';
-            // Keep the RAM span alive (applyModelRecommendation fills it after
-            // systemRamGB is known) and re-append the quality note so it isn't
-            // destroyed when models.note is re-rendered here.
-            const ram = '<span id="model-reco-ram"></span>';
-            recoNote.innerHTML = t('models.note', { reco, ram }) + ' <span>' + t('models.qualityNote') + '</span>';
-        }
-
         if (window.VTC?.settings?.applyModelRecommendation) {
             window.VTC.settings.applyModelRecommendation(null);
         }
-        if (window.VTC?.settings?.rebuildModelViews) {
-            window.VTC.settings.rebuildModelViews();
-        }
+        window.VTC?.settings?.renderModelCard?.();
     }
 
     function setUiLanguage(lang) {

@@ -195,7 +195,7 @@ async function appendTranscriptionToHistory(r, request, started, recordingFile) 
             text: r.text,
             ts: Date.now(),
             engine: request?.engine === 'local' ? 'local' : 'gemini',
-            model: r.model || request?.modelKey || config.localModelKey || config.geminiModel || 'gemini-2.5-flash',
+            model: r.model || request?.modelKey || config.localModelKey || config.geminiModel || 'gemini-3.5-flash-lite',
             lang: request?.uiLanguage || getUiLanguage(),
             chars: (r.text || '').length,
             durationMs: Date.now() - started,

@@ -1,7 +1,7 @@
 {
   "name": "voicetoclipboard",
-  "version": "5.0.0",
-  "description": "Lightweight, always-on-top Windows widget that transcribes your voice with Gemini AI and copies the text to your clipboard.",
+  "version": "5.1.0",
+  "description": "Windows dictation widget with offline speech recognition, optional Gemini transcription and clipboard or direct text output.",
   "main": "main.js",
   "author": "TruftedBug89",
   "license": "MIT",
@@ -33,6 +33,7 @@
     "pack": "electron-builder --dir",
     "clean:dist": "node scripts/clean-dist.js",
     "icon": "node scripts/generate-icon.js",
+    "test:settings": "electron scripts/smoke-settings.js",
     "check:i18n": "node scripts/check-i18n.js"
   },
   "build": {

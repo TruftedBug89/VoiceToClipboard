@@ -1,16 +1,6 @@
 // Model registry for the offline (local) STT engines.
 //
-// Every model is multilingual / bilingual and auto-detects the language, so
-// the user never picks a language. Tiers map 1:1 to models; the Settings UI
-// lists them all so the user can pick the trade-off they want
-// (download size / RAM / precision / language coverage).
-//
-// Integrity pins (verified 2026-08-13 against the live release assets):
-// sha256 - hex sha256 of the downloaded archive (downloadUrl).
-// fileHashes - { filename: hex sha256 } for per-file mirror downloads.
-// model-cache.js verifies these in install() (see verifyArchiveIntegrity /
-// verifyMirrorFile). A model without a pin skips the check; a model WITH a
-// pin is rejected on mismatch before its files are ever loaded by native code.
+// Archive digests pin the exact upstream downloads. Keep legacy keys stable.
 const MODEL_REGISTRY = Object.freeze({
  'tiny-multilingual': {
  key: 'tiny-multilingual',
@@ -18,9 +8,9 @@ const MODEL_REGISTRY = Object.freeze({
  backend: 'zipformer',
  modelType: 'zipformer_transducer',
  language: 'auto',
- languages: ['en', 'es'],
+ languages: ['en'],
  name: 'Zipformer Transducer · Lightning Fast (INT8)',
- description: 'k2-fsa Zipformer Transducer INT8 (LibriSpeech). Lightning-fast offline English dictation with the smallest download and lowest RAM usage.',
+ description: 'k2-fsa Zipformer Transducer INT8 (LibriSpeech). English only. Low memory use.',
  downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-en-2023-06-26.tar.bz2',
  mirrorBase: 'https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-en-2023-06-26/resolve/main',
  archiveName: 'sherpa-onnx-zipformer-en-2023-06-26.tar.bz2',
@@ -38,7 +28,7 @@ const MODEL_REGISTRY = Object.freeze({
  sourceUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-en-2023-06-26',
  license: 'Apache-2.0',
  verified: true,
- notes: 'Zipformer Transducer INT8 (LibriSpeech). 3× faster than Moonshine, smallest footprint.'
+ notes: 'Zipformer Transducer INT8 (LibriSpeech). English only.'
  },
  'mini-multilingual': {
  key: 'mini-multilingual',
@@ -52,7 +42,7 @@ const MODEL_REGISTRY = Object.freeze({
  archiveName: 'sherpa-onnx-nemo-fast-conformer-transducer-be-de-en-es-fr-hr-it-pl-ru-uk-20k-int8.tar.bz2',
  archiveType: 'tar.bz2',
  expectedFiles: ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'],
- downloadBytes: 102 * 1024 * 1024,
+ downloadBytes: 106546673,
  sha256: '06072bad277f0f4c29cc866d7c62b0e47936da39afafeae453faa925025ccad6',
  ramEstimate: 'about 270 MB RAM',
  sourceUrl: 'https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer.html',
@@ -61,6 +51,25 @@ const MODEL_REGISTRY = Object.freeze({
  recommended: true,
  fast: true,
  notes: 'NeMo FastConformer Transducer int8 (20k vocab, 10 languages). Verified live on EN/ES/DE/FR/IT/PL samples.'
+ },
+ 'parakeet-v3': {
+ key: 'parakeet-v3',
+ tier: 'parakeet',
+ backend: 'nemo-transducer',
+ modelType: 'nemo_transducer',
+ language: 'auto',
+ name: 'Parakeet TDT 0.6B v3',
+ description: 'NVIDIA INT8 dictation with punctuation in 25 European languages, including English and Spanish.',
+ downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
+ archiveName: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
+ archiveType: 'tar.bz2',
+ expectedFiles: ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'],
+ downloadBytes: 487211443,
+ sha256: '1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9',
+ ramEstimate: '~1 GB RAM',
+ sourceUrl: 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3',
+ license: 'NVIDIA · CC BY 4.0 · sherpa-onnx export',
+ verified: true
  },
  'zh-en-light': {
  key: 'zh-en-light',
@@ -173,10 +182,11 @@ function getModel(modelKey) {
  return model;
 }
 
-// Multilingual-only registry: every tier maps to exactly one model, so the
+// Offline registry: every tier maps to exactly one model, so the
 // user never picks a language. Unknown/legacy tiers fall back to the
 // universal light model.
 function getModelKey(tier, language) {
+ if (tier === 'parakeet') return 'parakeet-v3';
  if (tier === 'tiny') return 'tiny-multilingual';
  if (tier === 'mini') return 'mini-multilingual';
  if (tier === 'zh-light') return 'zh-en-light';

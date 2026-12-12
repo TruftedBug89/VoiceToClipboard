@@ -150,8 +150,8 @@ function createSettingsWindow() {
     // (any focus flicker, e.g. a native <select> popup, triggers it).
     const settingsTopmost = loadConfig().alwaysOnTop !== false;
     settingsWindow = new BrowserWindow({
-        width: 420,
-        height: 720,
+        width: Math.min(800, screen.getPrimaryDisplay().workAreaSize.width),
+        height: Math.min(690, screen.getPrimaryDisplay().workAreaSize.height),
         minWidth: 360,
         minHeight: 520,
         frame: false,

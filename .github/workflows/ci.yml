@@ -26,3 +26,5 @@ jobs:
         run: npm test
       - name: i18n parity
         run: npm run check:i18n
+      - name: Electron settings smoke test
+        run: npm run test:settings

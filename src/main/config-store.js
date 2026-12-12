@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { migrateConfig, validateSttConfig, systemRamGB, recommendedTierForRam, WIDGET_STYLES } = require('../../stt/config');
+const { CONFIG_VERSION, migrateConfig, validateSttConfig, systemRamGB, recommendedTierForRam, WIDGET_STYLES } = require('../../stt/config');
 const { getModelKey } = require('../../stt/model-registry');
 const { mapUiLanguage, LOCALES } = require('./i18n');
 
@@ -131,9 +131,11 @@ function flushConfigImmediately() {
             fs.writeFileSync(tempPath, JSON.stringify(configSnapshot, null, 2), 'utf8');
             fs.renameSync(tempPath, configPath);
             tempPath = null;
+            return true;
         } catch (e) {
             console.error('Failed to save config synchronously:', e.message || e);
             if (tempPath) { try { fs.unlinkSync(tempPath); } catch (e2) { /* ignore */ } }
+            return false;
         }
     }
 }
@@ -149,7 +151,7 @@ function loadConfig() {
             return { ...cachedConfig };
         }
     } catch (e) {
-        console.error('Failed to load config:', e.message || e);
+        console.error('Failed to load config.');
         // Preserve the unreadable file once so corruption or a transient
         // read error can't be silently overwritten by a defaults-only save.
         try {
@@ -159,16 +161,23 @@ function loadConfig() {
             }
         } catch (backupError) { /* best effort */ }
     }
-    const cfg = migrateConfig({});
-    if (!cfg.uiLanguage) cfg.uiLanguage = mapUiLanguage(getSystemLocale());
+    const uiLanguage = mapUiLanguage(getSystemLocale());
+    const localTier = recommendedTierForRam(systemRamGB(), uiLanguage);
+    const cfg = migrateConfig({ uiLanguage, configVersion: CONFIG_VERSION, localTier, idleFadeEnabled: true, idleOpacity: 0.65, ecoMode: true });
     cachedConfig = cfg;
     return { ...cachedConfig };
 }
 
-function saveConfig(data) {
+function saveConfig(data, { immediate = false } = {}) {
     try {
         const current = loadConfig();
         cachedConfig = migrateConfig({ ...current, ...data });
+        if (immediate) {
+            if (flushConfigImmediately()) return true;
+            cachedConfig = current;
+            scheduleDiskWrite();
+            return false;
+        }
         scheduleDiskWrite();
         return true;
     } catch (e) {
@@ -185,17 +194,7 @@ function getUiLanguage() {
 }
 
 function getApiKeys() {
-    const keys = [];
-    const envKey = process.env.GEMINI_API_KEY;
-    if (envKey && envKey.trim()) keys.push(envKey.trim());
-    const config = loadConfig();
-    if (typeof config.apiKey === 'string' && config.apiKey.trim()) keys.push(config.apiKey.trim());
-    if (Array.isArray(config.apiKeys)) {
-        for (const k of config.apiKeys) {
-            if (typeof k === 'string' && k.trim()) keys.push(k.trim());
-        }
-    }
-    return [...new Set(keys)];
+    return require('./gemini-access').resolveAccess(loadConfig(), process.env.GEMINI_API_KEY?.trim(), electron.safeStorage);
 }
 
 function getApiKey() {
@@ -234,11 +233,11 @@ async function getSettingsSnapshot(sttService) {
         alwaysOnTop: typeof config.alwaysOnTop === 'boolean' ? config.alwaysOnTop : true,
         idleFadeEnabled: config.idleFadeEnabled !== false,
         idleOpacity: typeof config.idleOpacity === 'number' ? Math.max(0.1, Math.min(0.9, config.idleOpacity)) : 0.65,
-        geminiModel: config.geminiModel || 'gemini-2.5-flash',
+        geminiModel: config.geminiModel || 'gemini-3.5-flash-lite',
         uiLanguage: typeof config.uiLanguage === 'string' && LOCALES[config.uiLanguage] ? config.uiLanguage : mapUiLanguage(getSystemLocale()),
         widgetStyle: WIDGET_STYLES.includes(config.widgetStyle) ? config.widgetStyle : 'crimson',
         systemRamGB: systemRamGB(),
-        recommendedTier: recommendedTierForRam(systemRamGB()),
+        recommendedTier: recommendedTierForRam(systemRamGB(), config.uiLanguage),
         playFinishSound: config.playFinishSound !== false,
         saveRecordings: config.saveRecordings === true,
         recordingsPath: recordingsDir,

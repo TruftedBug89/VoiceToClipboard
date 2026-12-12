@@ -3,10 +3,9 @@
 
 const { GoogleGenAI } = require('@google/genai');
 const { getApiKeys, loadConfig, saveConfig, cooldownKey, getUiLanguage } = require('./config-store');
-const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
 const { logger } = require('../../logger');
 
-const GEMINI_MODEL_LADDER = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+const { GEMINI_MODELS: GEMINI_MODEL_LADDER, resolveGeminiModel } = require('../../stt/config');
 const GEMINI_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 function isRateLimitError(err) {
@@ -110,7 +109,7 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  const { cd: keyCds, changed: kc } = pruneCooldowns(loadConfig().keyCooldowns);
  if (mc || kc) saveConfig({ modelCooldowns: modelCds, keyCooldowns: keyCds });
 
- const preferred = loadConfig().geminiModel || 'gemini-2.5-flash';
+ const preferred = resolveGeminiModel(loadConfig().geminiModel);
  const chain = [preferred, ...GEMINI_MODEL_LADDER.filter(m => m !== preferred)]
  .filter(m => !(modelCds[m] && modelCds[m] > now));
  // Retain each original (one-based) position so the UI can honestly say
@@ -131,9 +130,8 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  // Encoding multi-MB audio is not free - do it once, not per attempt.
  const audioB64 = buffer.toString('base64');
 
- let lastError = null;
  let authFailures = 0;
- const keyRateHits = {};
+ let rateLimited = false;
 
  outer:
  for (const { key, index: keyIndex } of usableKeys) {
@@ -170,37 +168,32 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  const del = onDeliver(transcript);
  return { success: true, text: transcript, model, typed: del.typed === true };
  } catch (error) {
- lastError = error;
- logger.warn(`[gemini] API attempt failed (${model}): ${sanitizeErrorMessage(error)}`);
+ logger.warn(`[gemini] API attempt failed (${model})`);
  if (isAuthError(error)) {
  authFailures++;
  continue outer;
  }
  if (isRateLimitError(error)) {
+ rateLimited = true;
  const cd = { ...(loadConfig().modelCooldowns || {}) };
  cd[model] = Date.now() + GEMINI_COOLDOWN_MS;
  saveConfig({ modelCooldowns: cd });
 
- const rateKey = cooldownKey(key);
- keyRateHits[rateKey] = (keyRateHits[rateKey] || 0) + 1;
- if (keyRateHits[rateKey] >= 2) {
- const kd = { ...(loadConfig().keyCooldowns || {}) };
- kd[cooldownKey(key)] = Date.now() + GEMINI_COOLDOWN_MS;
- saveConfig({ keyCooldowns: kd });
- continue outer;
- }
+ // A model quota failure does not imply a different model is blocked.
  break;
  }
+ if (error?.status === 404) break;
  if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 400));
  }
  }
  }
  }
 
+ if (rateLimited) return { success: false, code: 'RATE_LIMITED', error: 'Gemini quota reached. Try again later.' };
  if (authFailures >= usableKeys.length) {
  return { success: false, code: 'AUTH_ERROR', error: 'Gemini rejected the API key. Check your key in Settings.' };
  }
- return { success: false, code: 'NETWORK_ERROR', error: sanitizeErrorMessage(lastError) };
+ return { success: false, code: 'NETWORK_ERROR', error: 'Gemini request failed. Check your connection and try again.' };
  };
 }
 

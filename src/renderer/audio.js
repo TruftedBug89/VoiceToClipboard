@@ -238,13 +238,14 @@ window.VTC = window.VTC || {};
             if (micTestMeterWrap) micTestMeterWrap.style.display = 'block';
 
             let lastNonZeroAt = performance.now();
+            const data = new Uint8Array(testMicAnalyser.frequencyBinCount);
             function renderTestMeter() {
                 const isSettingsOpen = document.getElementById('settings-modal')?.classList.contains('active');
-                if (!isTestingMic || !testMicAnalyser || !isSettingsOpen) {
+                if (!isTestingMic || !testMicAnalyser || !isSettingsOpen || document.getElementById('panel-record')?.hidden) {
                     stopMicTest();
                     return;
                 }
-                const data = new Uint8Array(testMicAnalyser.frequencyBinCount);
+
                 testMicAnalyser.getByteFrequencyData(data);
                 const vol = window.VTC?.vad?.calculateSpeechVolume?.(data) || 0;
                 const meterMax = window.VTC?.vad?.METER_MAX || 120;

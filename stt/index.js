@@ -183,6 +183,24 @@ class SttService {
  await this.cache.removeStaleModels(Object.keys(this.registry));
  }
 
+ // Overlap native initialization with capture. Serializing with decode and
+ // removal avoids two simultaneous loads or unloading an active recognizer.
+ prepareRecording(modelKey, uiLanguage) {
+ const operation = this.queue.then(async () => {
+ if (!getModel(modelKey).verified || !(await this.cache.verifyInstalled(modelKey))) return;
+ this.cancelIdleUnload();
+ this.cancelPendingUnload();
+ try {
+ await this.sherpa.load(modelKey, uiLanguage);
+ } finally {
+ // Expire unused speculative loads, including abandoned recording sessions.
+ this.scheduleIdleUnload(30000);
+ }
+ });
+ this.queue = operation.catch(() => {});
+ return operation;
+ }
+
  async transcribeLocal({ modelKey, pcm, sampleRate, ecoMode, uiLanguage }) {
  this.cancelIdleUnload();
  this.cancelPendingUnload();
@@ -190,7 +208,9 @@ class SttService {
  if (!model.verified) throw new Error(model.unavailableReason || 'This model is not available.');
  if (!(await this.cache.verifyInstalled(modelKey))) throw new Error('Model weights are not downloaded or failed integrity verification.');
  const adapter = this.sherpa;
- const text = await adapter.transcribe(modelKey, pcm, sampleRate, { uiLanguage });
+ try {
+ return await adapter.transcribe(modelKey, pcm, sampleRate, { uiLanguage });
+ } finally {
 
  if (ecoMode !== false) {
  // Eco Mode ON: Unload model off the hot path on next tick so returning text to user is instant.
@@ -207,7 +227,7 @@ class SttService {
  const idleWindowMs = (this.idleUnloadSeconds || 20) * 1000;
  this.scheduleIdleUnload(idleWindowMs);
  }
- return text;
+ }
  }
 
  async transcribe(request) {

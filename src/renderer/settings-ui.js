@@ -15,6 +15,7 @@ window.VTC = window.VTC || {};
  CN: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#de2910"/><path d="M3.5 1.8 4.3 4h2.3l-1.85 1.4.7 2.25L3.5 6.3 1.55 7.65l.7-2.25L.4 4h2.3z" fill="#ffde00"/><g fill="#ffde00"><circle cx="7.6" cy="1.6" r=".62"/><circle cx="9" cy="3.1" r=".62"/><circle cx="9" cy="5" r=".62"/><circle cx="7.6" cy="6.5" r=".62"/></g><rect width="20" height="14" fill="none" stroke="rgba(255,255,255,.28)" stroke-width=".6"/></svg>'
  });
  const TIER_FLAG_CODES = Object.freeze({
+ parakeet: ['US', 'ES'],
  tiny: ['US'],
  mini: ['US', 'ES'],
  'zh-light': ['CN', 'US'],
@@ -25,6 +26,7 @@ window.VTC = window.VTC || {};
  // Expected runtime speed per tier. Level drives a color-coded professional
  // bolt icon; label text comes from locales (models.speed.*).
  const TIER_SPEED = Object.freeze({
+ parakeet: { level: 1, key: 'models.speed.balanced' },
  tiny: { level: 3, key: 'models.speed.fastest' },
  mini: { level: 2, key: 'models.speed.fast' },
  'zh-light': { level: 2, key: 'models.speed.fast' },
@@ -35,6 +37,7 @@ window.VTC = window.VTC || {};
  const SPEED_BOLT_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6.8.5 1.8 6.9h2.9L4.9 11.5l5.3-6.6H7.2z"/></svg>';
 
  const MODEL_TIER_LABELS = Object.freeze({
+ parakeet: { name: 'Parakeet v3' },
  tiny: { name: 'Tiny' },
  mini: { name: 'Mini' },
  'zh-light': { name: 'Chinese + English (Light)' },
@@ -89,9 +92,6 @@ window.VTC = window.VTC || {};
  const modelDropdownChip = document.getElementById('model-dropdown-chip');
  const modelDropdownPanel = document.getElementById('model-dropdown-panel');
  const geminiKeyGroup = document.getElementById('gemini-key-group');
- const apiKeyInput = document.getElementById('api-key-input');
- const apiKeyNote = document.getElementById('api-key-note');
- const removeKeyBtn = document.getElementById('remove-key-btn');
  const uiLanguageSelect = document.getElementById('ui-language-select');
  const modelCard = document.getElementById('model-card');
  const modelCardName = document.getElementById('model-card-name');
@@ -148,6 +148,7 @@ window.VTC = window.VTC || {};
  }
 
  function tierForLanguage(lang) {
+ if (lang === 'es') return 'mini';
  if (lang === 'zh') return 'zh-light';
  return (systemRamGB !== null && systemRamGB <= 4) ? 'tiny' : 'mini';
  }
@@ -184,7 +185,7 @@ window.VTC = window.VTC || {};
  langNote.style.display = 'none';
  }
  }
- if (modelDropdownPanel) buildModelDropdown();
+ if (modelDropdownPanel && modelCatalog.length) buildModelDropdown();
  }
 
  function dropdownSubLabel(model) {
@@ -305,6 +306,7 @@ window.VTC = window.VTC || {};
  if (modelDropdownChip) modelDropdownChip.style.display = tier === recommendedTier ? 'inline-flex' : 'none';
  for (const row of modelDropdownPanel?.querySelectorAll('.model-option') || []) {
  row.classList.toggle('selected', row.dataset.tier === tier);
+ row.setAttribute('aria-selected', String(row.dataset.tier === tier));
  }
  }
 
@@ -315,7 +317,22 @@ window.VTC = window.VTC || {};
  }
  updateDropdownCurrent();
  closeModelDropdown();
+ modelDropdownBtn.focus();
  }
+
+ modelDropdownPanel.addEventListener('keydown', event => {
+ const rows = [...modelDropdownPanel.children];
+ const index = rows.indexOf(document.activeElement);
+ if (event.key === 'Tab') {
+ closeModelDropdown();
+ modelDropdownBtn.focus();
+ return;
+ }
+ const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 }[event.key];
+ if (next === undefined) return;
+ event.preventDefault();
+ rows[(next + rows.length) % rows.length]?.focus();
+ });
 
  function closeModelDropdown() {
  if (!modelDropdown) return;
@@ -337,7 +354,10 @@ window.VTC = window.VTC || {};
  modelDropdownPanel.style.display = open ? 'block' : 'none';
  modelDropdown.classList.toggle('open', open);
  modelDropdownBtn.setAttribute('aria-expanded', String(open));
- if (open) updateDropdownCurrent();
+ if (open) {
+ updateDropdownCurrent();
+ modelDropdownPanel.querySelector('.selected')?.focus();
+ }
  });
  }
 
@@ -349,6 +369,7 @@ window.VTC = window.VTC || {};
  document.addEventListener('keydown', (e) => {
  if (e.key === 'Escape' && modelDropdown?.classList.contains('open')) {
  closeModelDropdown();
+ modelDropdownBtn.focus();
  e.stopImmediatePropagation();
  e.preventDefault();
  return;
@@ -378,10 +399,8 @@ window.VTC = window.VTC || {};
  if (localModelGroup) localModelGroup.style.display = isGemini ? 'none' : 'flex';
  const ecoGroup = document.getElementById('eco-mode-group');
  if (ecoGroup) ecoGroup.style.display = isGemini ? 'none' : 'flex';
- if (geminiKeyGroup) {
- const hasEnv = removeKeyBtn && removeKeyBtn.disabled && removeKeyBtn.title;
- geminiKeyGroup.style.display = (isGemini && !hasEnv) ? 'flex' : 'none';
- }
+ geminiKeyGroup.hidden = !isGemini;
+ if (!isGemini) window.VTC.panels.clearInput();
  updateLocalModelUi();
  }
 
@@ -395,17 +414,8 @@ window.VTC = window.VTC || {};
  }
  modelCard.style.display = 'block';
  if (modelCardName) modelCardName.textContent = t('model.' + model.key + '.name', null, model.name);
- const backendLabels = {
- moonshine: 'Moonshine',
- whisper: 'Whisper',
- 'nemo-transducer': 'FastConformer Transducer',
- 'sense-voice': 'SenseVoice',
- 'fire-red-asr-ctc': 'FireRedASR2'
- };
- const backendLabel = backendLabels[model.backend] || model.name;
  if (modelCardMeta) {
- modelCardMeta.textContent = t('model.cardMeta', { backend: backendLabel, lang: t('model.language.auto'), size: formatDownloadSize(model.downloadBytes), ram: model.ramEstimate || '' });
-
+ modelCardMeta.textContent = [formatDownloadSize(model.downloadBytes), model.ramEstimate].filter(Boolean).join(' · ');
  }
  if (modelCardDesc) modelCardDesc.textContent = t('model.' + model.key + '.desc', null, model.description);
  if (modelCardLicense) modelCardLicense.textContent = t('model.licensePrefix', { license: model.license });
@@ -440,7 +450,6 @@ window.VTC = window.VTC || {};
  cancelBtn.type = 'button';
  cancelBtn.className = 'btn-secondary';
  cancelBtn.textContent = t('model.cancelDownload');
- cancelBtn.style.cssText = 'padding: 6px 12px; font-size: 10.5px; border-color: rgba(230, 57, 70, 0.4); color: #ff8f9d; cursor: pointer;';
  cancelBtn.addEventListener('click', async () => {
  cancelBtn.disabled = true;
  cancelBtn.textContent = t('model.downloading');
@@ -459,7 +468,6 @@ window.VTC = window.VTC || {};
  removeBtn.type = 'button';
  removeBtn.className = 'btn-secondary';
  removeBtn.textContent = t('model.remove');
- removeBtn.style.cssText = 'padding: 5px 10px; font-size: 10px; white-space: nowrap;';
  removeBtn.addEventListener('click', async () => {
  await window.api?.removeLocalModel(model.key);
  await loadModelCatalog();
@@ -473,7 +481,6 @@ window.VTC = window.VTC || {};
  dlBtn.type = 'button';
  dlBtn.className = 'btn-save';
  dlBtn.textContent = t('model.downloadActivate');
- dlBtn.style.cssText = 'padding: 7px 12px; font-size: 11px;';
  dlBtn.addEventListener('click', () => startModelDownload(model.key, dlBtn));
  modelCardAction.append(dlBtn);
  }
@@ -878,7 +885,12 @@ window.VTC = window.VTC || {};
 
  function autoSaveSettings() {
  clearTimeout(autoSaveTimer);
+ refreshRequestId++;
+ const indicator = document.querySelector('.autosave-status');
+ const t = window.VTC.i18n.t;
+ indicator.textContent = t('footer.saving');
  const save = async () => {
+ try {
  const engine = selectedEngine;
  const localTier = localTierSelect?.value || currentSttConfig?.localTier || 'light';
  const autoStopEnabled = autoStopCheckbox?.checked || false;
@@ -891,21 +903,13 @@ window.VTC = window.VTC || {};
  const idleOpacityPct = parseInt(idleOpacitySlider ? idleOpacitySlider.value : 60) || 60;
  const idleOpacity = idleOpacityPct / 100;
 
- if (apiKeyInput && apiKeyInput.value) {
- const keyLines = apiKeyInput.value.split('\n').map(s => s.trim()).filter(Boolean);
- if (keyLines.length) {
- await window.api?.saveApiKey(keyLines);
- apiKeyInput.value = '';
- await checkApiKeyStatus();
- }
- }
-
  const outputModeVal = outputModeSelectEl ? outputModeSelectEl.value : (currentSttConfig?.outputMode || 'clipboard');
  const autotypeMethodVal = autotypeMethodSelectEl ? autotypeMethodSelectEl.value : (currentSttConfig?.autotypeMethod || 'unicode');
  const micDeviceId = window.VTC?.audio?.micDeviceId || '';
  const micDeviceLabel = window.VTC?.audio?.micDeviceLabel || '';
 
  const saved = await window.api?.saveSttConfig({
+ geminiModel: document.getElementById('gemini-model').value,
  sttEngine: engine,
  uiLanguage: uiLanguageSelect ? uiLanguageSelect.value : (window.VTC?.i18n?.uiLang || 'en'),
  localTier,
@@ -931,35 +935,22 @@ window.VTC = window.VTC || {};
  micDeviceLabel,
  historyEnabled: historyEnabledCheckbox ? historyEnabledCheckbox.checked : false
  });
- if (!saved?.success) return;
-
- currentSttConfig = {
- sttEngine: engine,
- outputMode: outputModeVal,
- autotypeMethod: autotypeMethodVal,
- pressEnter: pressEnterCheckbox ? pressEnterCheckbox.checked : false,
- alwaysCopyToClipboard: alwaysCopyClipboardCheckbox ? alwaysCopyClipboardCheckbox.checked : true,
- localTier,
- localLanguage: 'auto',
- localModelKey: getSelectedModelKey(),
- autoStopEnabled,
- autoStopSeconds,
- silenceThreshold,
- ecoMode,
- alwaysOnTop,
- idleFadeEnabled,
- idleOpacity,
- saveRecordings: saveRecordingsCheckbox ? saveRecordingsCheckbox.checked : false
- };
+ if (!saved?.success) throw new Error('Save failed');
+ indicator.textContent = t('footer.autosaved');
+ } catch {
+ indicator.textContent = t('footer.failed');
+ }
  };
  runQueuedSettingsSave = save;
  autoSaveTimer = setTimeout(() => {
+ autoSaveTimer = null;
+ runQueuedSettingsSave = null;
  settingsSaveQueue = settingsSaveQueue.then(save, save).catch(error => console.error('Settings save failed:', error));
  }, 150);
  }
 
- async function checkApiKeyStatus() {
- const sttConfig = await window.api?.getSttConfig();
+ async function checkApiKeyStatus(snapshot) {
+ const sttConfig = snapshot || await window.api?.getSttConfig();
  currentSttConfig = sttConfig;
  const tr = window.VTC?.i18n?.tr || ((m) => m);
  const statusBadge = document.getElementById('status-badge');
@@ -969,18 +960,6 @@ window.VTC = window.VTC || {};
  window.VTC?.recording?.setStatus('err', 'API KEY REQUIRED');
  } else if (statusBadge && (statusBadge.textContent.includes(tr('API KEY REQUIRED')) || statusBadge.textContent.includes(tr('NO API KEY')))) {
  window.VTC?.recording?.hideStatus();
- }
- const cooldowns = await window.api?.getGeminiCooldowns?.() || {};
- const keyNote = document.getElementById('api-key-note');
- const activeKeys = Number(cooldowns.keysActive) || 0;
- const activeModels = Number(cooldowns.modelsActive) || 0;
- if (keyNote && (activeKeys > 0 || activeModels > 0)) {
- const t = window.VTC?.i18n?.t || ((k, v) => k);
- keyNote.textContent = t('gemini.cooldownState', {
- keys: activeKeys,
- models: activeModels,
- s: cooldowns.nextRetryInSec || cooldowns.retryInSec || 0
- });
  }
  } else {
  if (!sttConfig?.isDownloaded) {
@@ -993,14 +972,10 @@ window.VTC = window.VTC || {};
  }
 
  async function refreshSettingsUi(snapshot = null) {
+ if (snapshot && autoSaveTimer) return;
  const requestId = ++refreshRequestId;
  const t = window.VTC?.i18n?.t || ((k) => k);
- // Re-read GEMINI_API_KEY from the live Windows environment first so a
- // key changed in System Properties while the app runs is reflected in
- // the status badge and the next Gemini transcription.
- if (window.api?.refreshEnvApiKey) {
- await window.api.refreshEnvApiKey().catch(() => {});
- }
+ if (requestId === 1) await window.api?.refreshEnvApiKey?.().catch(() => {});
  if (!modelCatalog || !modelCatalog.length) {
  await loadModelCatalog().catch(() => {});
  }
@@ -1013,6 +988,7 @@ window.VTC = window.VTC || {};
  window.VTC?.i18n?.applyI18n(sttConfig?.uiLanguage || 'en');
  if (uiLanguageSelect) uiLanguageSelect.value = sttConfig?.uiLanguage || 'en';
  const cachePath = document.getElementById('model-cache-path');
+ if (cachePath) cachePath.hidden = !sttConfig?.modelCachePath;
  if (cachePath && sttConfig?.modelCachePath) cachePath.textContent = `${t('models.cachePath')} (${sttConfig.modelCachePath})`;
  const recPathDisplay = document.getElementById('recordings-path-display');
  if (recPathDisplay && sttConfig?.recordingsPath) recPathDisplay.textContent = sttConfig.recordingsPath;
@@ -1022,6 +998,7 @@ window.VTC = window.VTC || {};
  await window.VTC?.interaction?.loadHotkey();
  if (requestId !== refreshRequestId) return;
  applyModelRecommendation(sttConfig);
+ document.getElementById('gemini-model').value = sttConfig.geminiModel || 'gemini-3.5-flash-lite';
  setEngine(sttConfig?.sttEngine || 'local');
  if (localTierSelect) localTierSelect.value = sttConfig?.localTier || recommendedTier;
  updateDropdownCurrent();
@@ -1056,10 +1033,6 @@ window.VTC = window.VTC || {};
  }
  if (autoStopSecondsSelect) autoStopSecondsSelect.value = (sttConfig?.autoStopSeconds || 3.5).toFixed(1);
  if (autoStopOptions) autoStopOptions.style.display = autoStopCheckbox?.checked ? 'flex' : 'none';
- if (document.getElementById('settings-modal')?.classList.contains('active')) {
- window.VTC?.vad?.startSettingsMicPreview?.();
- }
-
  const silenceThreshold = typeof sttConfig?.silenceThreshold === 'number' ? sttConfig.silenceThreshold : 12;
  if (silenceThresholdSlider) silenceThresholdSlider.value = silenceThreshold;
  if (thresholdValueDisplay) thresholdValueDisplay.textContent = silenceThreshold;
@@ -1084,11 +1057,10 @@ window.VTC = window.VTC || {};
  }
  }
 
- if (apiKeyInput) apiKeyInput.value = '';
  if (window.VTC?.audio) {
  window.VTC.audio.micDeviceId = sttConfig?.micDeviceId || '';
  window.VTC.audio.micDeviceLabel = sttConfig?.micDeviceLabel || '';
- await window.VTC.audio.populateMicDevices();
+ if (!document.getElementById('panel-record').hidden) await window.VTC.audio.populateMicDevices();
  }
 
  if (historyEnabledCheckbox) {
@@ -1096,32 +1068,13 @@ window.VTC = window.VTC || {};
  if (historyControlsGroup) historyControlsGroup.style.display = sttConfig?.historyEnabled === true ? 'block' : 'none';
  }
  if (requestId !== refreshRequestId) return;
- await renderHistoryList(historySearchInput ? historySearchInput.value : '');
+ if (!document.getElementById('panel-history').hidden) await renderHistoryList(historySearchInput ? historySearchInput.value : '');
  if (requestId !== refreshRequestId) return;
 
- if (removeKeyBtn) {
- removeKeyBtn.style.display = (apiStatus?.source === 'config' || (apiStatus?.count || 0) > 0) ? 'inline-block' : 'none';
- const envKeyConfigured = apiStatus?.source === 'env';
- removeKeyBtn.disabled = envKeyConfigured;
- removeKeyBtn.title = envKeyConfigured ? t('gemini.envKeyTitle') : '';
- if (envKeyConfigured) {
- if (geminiKeyGroup) geminiKeyGroup.style.display = 'none';
- if (apiKeyNote) apiKeyNote.innerHTML = t('gemini.envKeyNote');
- } else {
- const nKeys = apiStatus?.count || 0;
- if (apiKeyNote) {
- if (nKeys > 0) {
- apiKeyNote.textContent = t('gemini.keySaved');
- } else {
- apiKeyNote.innerHTML = t('gemini.noKey', { url: 'https://aistudio.google.com/apikey' });
- }
- }
- }
- }
-
+ window.VTC.panels.showAccess(apiStatus);
  const appVersionDisplay = document.getElementById('app-version-display');
  if (appVersionDisplay) {
- const ver = window.api && window.api.appVersion ? window.api.appVersion : '5.0.0';
+ const ver = window.api.appVersion;
  appVersionDisplay.textContent = `v${ver}`;
  }
 
@@ -1129,7 +1082,8 @@ window.VTC = window.VTC || {};
  // writes in gemini.js don't broadcast, so refresh it here directly.
  if (sttConfig?.sttEngine === 'gemini') {
  const cooldowns = await window.api?.getGeminiCooldowns?.() || {};
- const keyNote = document.getElementById('api-key-note');
+ const keyNote = document.getElementById('cooldown-note');
+ keyNote.textContent = '';
  const activeKeys = Number(cooldowns.keysActive) || 0;
  const activeModels = Number(cooldowns.modelsActive) || 0;
  if (keyNote && (activeKeys > 0 || activeModels > 0)) {
@@ -1174,8 +1128,9 @@ window.VTC = window.VTC || {};
  requestAnimationFrame(() => closeModalBtn?.focus());
  }
 
- function closeSettings() {
+ async function closeSettings() {
  flushPendingSettingsSave();
+ await settingsSaveQueue;
  if (!settingsModal) return;
  if (!isSettingsWindow && !settingsModal.classList.contains('active')) return;
  window.VTC?.vad?.stopSettingsMicPreview();
@@ -1322,7 +1277,6 @@ window.VTC = window.VTC || {};
  if (ecoModeCheckbox) ecoModeCheckbox.addEventListener('change', () => autoSaveSettings());
  if (alwaysOnTopCheckbox) alwaysOnTopCheckbox.addEventListener('change', () => autoSaveSettings());
  if (finishSoundCheckbox) finishSoundCheckbox.addEventListener('change', () => autoSaveSettings());
- if (apiKeyInput) apiKeyInput.addEventListener('change', () => autoSaveSettings());
 
  if (saveRecordingsCheckbox) {
  saveRecordingsCheckbox.addEventListener('change', () => {
@@ -1337,13 +1291,6 @@ window.VTC = window.VTC || {};
  if (openRecordingsBtn) {
  openRecordingsBtn.addEventListener('click', async () => {
  await window.api?.openRecordingsFolder();
- });
- }
-
- if (removeKeyBtn) {
- removeKeyBtn.addEventListener('click', async () => {
- await window.api?.removeApiKey();
- refreshSettingsUi();
  });
  }
 
