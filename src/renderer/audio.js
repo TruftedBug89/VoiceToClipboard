@@ -250,7 +250,7 @@ window.VTC = window.VTC || {};
                 const vol = window.VTC?.vad?.calculateSpeechVolume?.(data) || 0;
                 const meterMax = window.VTC?.vad?.METER_MAX || 120;
                 const pct = Math.min(100, Math.max(0, Math.round((vol / meterMax) * 100)));
-                if (micTestMeterBar) micTestMeterBar.style.width = `${pct}%`;
+                if (micTestMeterBar) micTestMeterBar.style.transform = 'scaleX(' + pct / 100 + ')';
                 if (micTestMeterStatus) {
                     if (vol > 0) lastNonZeroAt = performance.now();
                     if (vol > 15) {

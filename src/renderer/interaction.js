@@ -17,7 +17,7 @@ window.VTC = window.VTC || {};
  // while the cursor is within a 16px band just outside the window, the
  // "near" payload holds our current state, so edge-grazing can't flap the
  // ignore flag. Exits stay instant (a stale interactive window eats
- // clicks), but entry is debounced ~140ms to filter edge grazing.
+ // clicks), but entry is debounced ~24ms to filter edge grazing.
  let pointerDrag = null;
  let lastPointerEventTime = 0;
  let mouseIgnored = true;
@@ -25,7 +25,7 @@ window.VTC = window.VTC || {};
  let cursorInsideWindow = true;
  // The main process owns the 16px exit hysteresis. This short entry delay
  // filters an edge graze before mouse events become interactive.
- const HOVER_ENTER_DEBOUNCE_MS = 140;
+ const HOVER_ENTER_DEBOUNCE_MS = 24;
  let hoverActivationTimer = null;
 
  function clearHoverActivation() {

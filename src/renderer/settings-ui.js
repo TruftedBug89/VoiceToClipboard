@@ -742,6 +742,7 @@ window.VTC = window.VTC || {};
  function applyAppearanceSnapshot(snapshot) {
  if (!snapshot) return;
  const idleOpacity = typeof snapshot.idleOpacity === 'number' ? Math.round(snapshot.idleOpacity * 100) : 65;
+ window.VTC.panels.syncMotion(snapshot.smoothMotion);
  applyIdleFadeState(snapshot.idleFadeEnabled, idleOpacity);
  if (WIDGET_STYLES.includes(bootstrapStylePending)) {
  // Theme bootstrap ran before first paint. Treat it as the startup
@@ -769,6 +770,7 @@ window.VTC = window.VTC || {};
  const pressEnterNote = document.getElementById('press-enter-note');
  const val = outputModeSelect ? outputModeSelect.value : 'clipboard';
 
+ window.VTC.panels.syncOutput(val);
  if (pasteKeyRow) pasteKeyRow.style.display = val === 'bubble' ? 'flex' : 'none';
  if (autotypeMethodRow) autotypeMethodRow.style.display = val === 'autotype' ? 'flex' : 'none';
  if (autotypeNote) autotypeNote.style.display = val === 'autotype' ? 'inline-flex' : 'none';
@@ -919,6 +921,7 @@ window.VTC = window.VTC || {};
  silenceThreshold,
  ecoMode,
  alwaysOnTop,
+ smoothMotion: document.getElementById('smooth-motion-checkbox').checked,
  idleFadeEnabled,
  idleOpacity,
  playFinishSound,

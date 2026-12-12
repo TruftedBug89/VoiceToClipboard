@@ -14,9 +14,9 @@
 <!-- Top Action Buttons (Settings, Stop/Cancel, Close) -->
 <div id="top-bar">
 <button class="icon-btn" data-i18n-title="topbar.settings" id="settings-btn" title="Settings" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8m4 0h4M4 17h3m4 0h9M12 5h4v4h-4zM7 15h4v4H7z"/></svg></button>
-<button class="icon-btn hidden-element" data-i18n-title="topbar.retranscribe" id="retranscribe-btn" title="Re-transcribe last audio" type="button">↻</button>
-<button class="icon-btn" data-i18n-title="topbar.cancel" id="cancel-btn" title="Cancel Recording (Esc)" type="button">■</button>
-<button class="icon-btn" data-i18n-title="topbar.close" id="close-btn" title="Quit App" type="button">✕</button>
+<button class="icon-btn hidden-element" data-i18n-title="topbar.retranscribe" id="retranscribe-btn" title="Re-transcribe last audio" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button>
+<button class="icon-btn" data-i18n-title="topbar.cancel" id="cancel-btn" title="Cancel Recording (Esc)" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg></button>
+<button class="icon-btn" data-i18n-title="topbar.close" id="close-btn" title="Quit App" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
 </div>
 <!-- Mic Button & Audio Visualizer Canvas -->
 <div id="mic-container">
@@ -293,9 +293,9 @@
 <div class="settings-section">
 <h2 class="settings-section-title" data-i18n="settings.spacePaste">When Finished: Output Action</h2>
 <div class="input-group">
-<div class="flex-row gap-8">
-<label data-i18n="output.label" for="output-mode-select" class="paste-style-label">Output action</label>
-<select id="output-mode-select" class="select-styled">
+<div class="output-picker" role="radiogroup" aria-labelledby="output-label">
+<span data-i18n="output.label" id="output-label">Output action</span>
+<select hidden id="output-mode-select" class="select-styled">
 <option value="clipboard" data-i18n="output.mode.clipboard">Copy to Clipboard (Ctrl+V)</option>
 <option value="autotype" data-i18n="output.mode.autotype">Type directly at cursor</option>
 <option value="bubble" data-i18n="output.mode.bubble">Quick-paste bubble (press key)</option>
@@ -386,6 +386,14 @@
 <section id="panel-look" hidden>
 <div class="settings-section">
 <h2 class="settings-section-title" data-i18n="settings.appearance">Appearance</h2>
+<div id="widget-preview" inert aria-hidden="true"></div>
+<div class="input-group">
+<div class="switch-row">
+<label for="smooth-motion-checkbox" class="switch-label" data-i18n="appearance.motion">Full motion</label>
+<label class="toggle-switch"><input id="smooth-motion-checkbox" type="checkbox"/><span class="slider"></span></label>
+</div>
+<div class="setting-subnote" data-i18n="appearance.motionHint"></div>
+</div>
 <!-- Idle Transparency Toggle & Slider -->
 <div class="input-group">
 <div class="switch-row">

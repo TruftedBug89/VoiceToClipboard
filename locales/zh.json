@@ -138,6 +138,8 @@
  "output.pressEnterNote": "在目标窗口输入或粘贴转录文本后，自动发送回车键 (Enter)。",
  "output.alwaysCopyLabel": "始终保留在剪贴板中 (Ctrl+V)",
  "output.alwaysCopyNote": "即使直接在光标处输入，也会始终将文字保存到剪贴板，以便随时按 Ctrl+V 粘贴。",
+ "appearance.motion": "完整动画",
+ "appearance.motionHint": "即使 Windows 减少动态效果，也按屏幕刷新率播放动画。",
  "appearance.idleFade": "空闲时透明",
  "appearance.idleOpacity": "空闲不透明度：",
  "appearance.idleOpacityVal": "{n}%",

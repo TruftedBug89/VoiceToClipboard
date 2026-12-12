@@ -100,32 +100,22 @@
  0%, 100% {
  transform: translate(-50%, -50%) translateY(0) scale(1);
  opacity: 0.75;
- box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 60%, transparent);
  }
  50% {
  transform: translate(-50%, -50%) translateY(-2px) scale(1.035);
  opacity: 1;
- box-shadow: 0 0 22px var(--primary-hover), inset 0 0 8px color-mix(in srgb, var(--primary) 50%, transparent);
  }
 }
 @keyframes ocean-aura-sync {
- 0%, 100% { transform: translate(-50%, -50%) translateY(0) scale(0.95); opacity: 0.7; filter: blur(9px); }
- 50% { transform: translate(-50%, -50%) translateY(-2px) scale(1.25); opacity: 1; filter: blur(13px); }
+ 0%, 100% { transform: translate(-50%, -50%) translateY(0) scale(0.95); opacity: 0.7; }
+ 50% { transform: translate(-50%, -50%) translateY(-2px) scale(1.25); opacity: 1; }
 }
 @keyframes ocean-tide-sway {
  0%, 100% {
  transform: translateY(0) scale(1);
- box-shadow: 
- 0 0 0 1.5px color-mix(in srgb, var(--primary-hover) 85%, transparent),
- 0 0 18px color-mix(in srgb, var(--primary) 50%, transparent),
- 0 8px 24px rgba(0,0,0,0.45);
  }
  50% {
  transform: translateY(-2px) scale(1.025);
- box-shadow: 
- 0 0 0 2.5px color-mix(in srgb, var(--primary-hover) 100%, transparent),
- 0 0 34px color-mix(in srgb, var(--primary) 80%, transparent),
- 0 12px 30px rgba(0,0,0,0.55);
  }
 }
 @keyframes ocean-sonar {
@@ -269,8 +259,8 @@
  50% { transform: translate(-50%, -50%) scale(1.04); opacity: 1; box-shadow: 0 0 24px rgba(0, 255, 102, 0.85), inset 0 0 6px rgba(0, 255, 102, 0.4); }
 }
 @keyframes terminal-aura-pulse {
- 0%, 100% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.6; filter: blur(7px); }
- 50% { transform: translate(-50%, -50%) scale(1.25); opacity: 1; filter: blur(11px); }
+ 0%, 100% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.6; }
+ 50% { transform: translate(-50%, -50%) scale(1.25); opacity: 1; }
 }
 @keyframes terminal-sonar {
  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.85; border-color: rgba(0, 255, 102, 0.9); }
@@ -349,7 +339,7 @@
 
 /* ─── Accessibility: honor reduced motion (mic pulse, sonar, entrances) ─── */
 @media (prefers-reduced-motion: reduce) {
- *, *::before, *::after {
+ :root:not(.smooth-motion) *, :root:not(.smooth-motion) *::before, :root:not(.smooth-motion) *::after {
  animation-duration: 0.01ms !important;
  animation-iteration-count: 1 !important;
  transition-duration: 0.01ms !important;

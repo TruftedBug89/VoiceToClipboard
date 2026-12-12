@@ -35,7 +35,7 @@ const { initHotkeys, stopHotkeys } = require('./src/main/hotkeys');
 const { cleanupJunk } = require('./src/main/hygiene');
 const { registerIpcHandlers } = require('./src/main/ipc');
 
-app.disableHardwareAcceleration();
+// Use Chromium hardware compositing with its built-in software fallback.
 // The widget/settings are frameless and never show a menu bar, so drop the
 // default application menu entirely - it trims a little main-process memory.
 Menu.setApplicationMenu(null);
@@ -106,7 +106,7 @@ if (!gotTheLock) {
  } catch (error) {
  logger.error(`[main] config migration failed | ${sanitizeErrorMessage(error)}`);
  }
- saveConfig({});
+ saveConfig(process.argv.includes('--smooth-motion') ? { smoothMotion: true } : {});
 
  const cfg = loadConfig();
  logger.info(`[main] startup | version: ${require('./package.json').version} | engine: ${cfg.sttEngine} | localTier: ${cfg.localTier} | style: ${cfg.widgetStyle} | threshold: ${cfg.silenceThreshold} | autoStop: ${cfg.autoStopEnabled} (${cfg.autoStopSeconds}s) | outputMode: ${cfg.outputMode || 'clipboard'} | uiLang: ${cfg.uiLanguage}`);

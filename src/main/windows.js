@@ -93,7 +93,7 @@ function createMainWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: false,
-            backgroundThrottling: true
+            backgroundThrottling: false
         }
     });
 
@@ -233,7 +233,7 @@ function initWidgetHoverPoll() {
                     : { inside: false, near });
             }
         }
-    }, 200);
+    }, 32);
 }
 
 function stopWidgetHoverPoll() {

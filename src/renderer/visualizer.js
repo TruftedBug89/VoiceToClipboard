@@ -1,5 +1,5 @@
 // src/renderer/visualizer.js
-// Draw at full speed during capture and limit ambient canvas work on laptops.
+// Follow display refresh while visible. Keep animation rates independent of frame count.
 window.VTC = window.VTC || {};
 
 (function () {
@@ -42,31 +42,33 @@ window.VTC = window.VTC || {};
         }
     }
 
-    // v4.1.1: loop is always on once started. startVisualizer/stopVisualizer are
-    // kept as modular-interface no-op hooks so the rest of the renderer wiring
-    // (recording.js calling them) still works without changing the loop model.
+    const preview = document.getElementById('panel-look');
+    const canPaint = () => canvasCtx && !document.hidden && (!isSettingsWindow || !preview.hidden);
+
     function startVisualizer() {
-        if (isSettingsWindow || !canvasCtx) return;
-        if (animationFrameId) return;
-        if (!visualizerStartTime) visualizerStartTime = performance.now();
+        if (!canPaint() || animationFrameId !== null) return;
+        lastPaint = -Infinity;
         animationFrameId = requestAnimationFrame(drawVisualizer);
     }
 
     function stopVisualizer() {
-        // v4.1.1 never stopped the idle ring except on visibility loss; this is
-        // effectively a no-op that lets the always-on loop keep running.
+        // Recording ends with an idle ring. Only suspend a hidden surface.
+        if (canPaint()) return;
+        if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
     }
 
-    // Immediate idle draw + (re)arm the loop.
-    function drawVisualizer() {
-        if (isSettingsWindow || !canvasCtx) return;
+    function drawVisualizer(now = performance.now()) {
+        if (!canPaint()) return stopVisualizer();
         try {
-            const now = performance.now();
-            const interval = reduceMotion.matches ? 250 : window.VTC?.recording?.isRecording ? 16 : 66;
-            if (now - lastPaint < interval) return;
+            const limited = reduceMotion.matches && !document.documentElement.classList.contains('smooth-motion');
+            if (limited && now - lastPaint < 250) return;
+            const dt = Math.min(50, Math.max(0, now - lastPaint));
+            const frames = limited ? 0 : dt * 0.06;
+            const blend = limited ? 1 : 1 - Math.pow(0.7, frames);
             lastPaint = now;
             if (!visualizerStartTime) visualizerStartTime = now;
-            const elapsed = reduceMotion.matches ? 0 : (now - visualizerStartTime) / 1000;
+            const elapsed = limited ? 0 : (now - visualizerStartTime) / 1000;
 
             canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
             const centerX = canvas.width / 2;
@@ -115,7 +117,7 @@ window.VTC = window.VTC || {};
                 canvasCtx.fillStyle = backGrad;
                 canvasCtx.fill();
 
-                canvasCtx.beginPath();
+                const front = new Path2D();
                 for (let i = 0; i <= wavePoints; i++) {
                     const x = (i / wavePoints) * width;
                     let amp = 0;
@@ -126,34 +128,32 @@ window.VTC = window.VTC || {};
                         amp = Math.sin(elapsed * 2.5 + i * 0.35) * 4.5 * breath;
                     }
                     const y = baseLine - Math.sin(elapsed * 3.2 + (i / wavePoints) * Math.PI * 4) * (5 + amp);
-                    if (i === 0) canvasCtx.moveTo(x, y);
-                    else canvasCtx.lineTo(x, y);
+                    if (i === 0) front.moveTo(x, y);
+                    else front.lineTo(x, y);
                 }
-                canvasCtx.lineTo(width, canvas.height);
-                canvasCtx.lineTo(0, canvas.height);
-                canvasCtx.closePath();
+                const wave = new Path2D(front);
+                wave.lineTo(width, canvas.height);
+                wave.lineTo(0, canvas.height);
+                wave.closePath();
 
                 const grad = canvasCtx.createLinearGradient(0, baseLine - 20, 0, canvas.height);
                 const alpha = isRecordingNow ? 0.5 : 0.28;
                 grad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`);
                 grad.addColorStop(1, `rgba(${col.r}, ${col.g}, ${col.b}, 0)`);
                 canvasCtx.fillStyle = grad;
-                canvasCtx.fill();
+                canvasCtx.fill(wave);
 
                 canvasCtx.lineWidth = isRecordingNow ? 2.5 : 1.6;
                 canvasCtx.strokeStyle = `rgba(${col.r}, ${col.g}, ${col.b}, ${isRecordingNow ? 0.95 : 0.6})`;
-                canvasCtx.shadowColor = `rgba(${col.r}, ${col.g}, ${col.b}, 0.75)`;
-                canvasCtx.shadowBlur = isRecordingNow ? 10 : 3;
-                canvasCtx.stroke();
-                canvasCtx.shadowBlur = 0;
+                canvasCtx.stroke(front);
 
             } else if (currentStyle === 'aurora') {
                 const smoothedVol = window.VTC?.vad?.smoothedSpeechVolume || 0;
                 const intensity = (isRecordingNow && dataArray) ? (smoothedVol / 100) : 0.3;
 
                 auroraParticles.forEach((p) => {
-                    p.y += p.vy * (1 + intensity * 1.5);
-                    p.x += Math.sin(elapsed * 1.2 + p.phase) * 0.3;
+                    p.y += frames * p.vy * (1 + intensity * 1.5);
+                    p.x += Math.sin(elapsed * 1.2 + p.phase) * 0.3 * frames;
                     if (p.y < -60 || p.x < -60 || p.x > 60) {
                         p.x = (Math.random() - 0.5) * 80;
                         p.y = 40 + Math.random() * 20;
@@ -189,7 +189,7 @@ window.VTC = window.VTC || {};
                     let level = 0;
                     if (isRecordingNow && dataArray && bufferLength > 0) {
                         const bin = Math.min(bufferLength - 1, Math.floor((i / barCount) * (bufferLength / 2)));
-                        level = smoothValues[i] = (smoothValues[i] || 0) * 0.7 + (dataArray[bin] / 255) * 0.3;
+                        level = smoothValues[i] = smoothValues[i] * (1 - blend) + (dataArray[bin] / 255) * blend;
                     } else {
                         const wave = 0.2 + 0.15 * Math.sin(elapsed * 3 + i * 0.4);
                         level = wave;
@@ -202,7 +202,7 @@ window.VTC = window.VTC || {};
                         terminalPeaks[i] = activeBlocks;
                         terminalPeakDecay[i] = elapsed;
                     } else if (elapsed - terminalPeakDecay[i] > 0.2) {
-                        terminalPeaks[i] = Math.max(0, terminalPeaks[i] - 0.4);
+                        terminalPeaks[i] = Math.max(0, terminalPeaks[i] - 0.4 * frames);
                     }
 
                     for (let b = 0; b < maxBlocks; b++) {
@@ -213,17 +213,13 @@ window.VTC = window.VTC || {};
                         if (isActive || isPeak) {
                             const alpha = isPeak ? 1.0 : (0.4 + (b / maxBlocks) * 0.6);
                             canvasCtx.fillStyle = `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`;
-                            canvasCtx.shadowColor = `rgba(${col.r}, ${col.g}, ${col.b}, 0.8)`;
-                            canvasCtx.shadowBlur = isPeak ? 6 : 2;
                         } else {
                             canvasCtx.fillStyle = `rgba(${col.r}, ${col.g}, ${col.b}, 0.08)`;
-                            canvasCtx.shadowBlur = 0;
                         }
 
                         canvasCtx.fillRect(x, y, barWidth, blockHeight);
                     }
                 }
-                canvasCtx.shadowBlur = 0;
 
             } else {
                 // Crimson mode (default)
@@ -240,7 +236,7 @@ window.VTC = window.VTC || {};
                     if (isRecordingNow) {
                         const binIndex = Math.min(bufferLength - 1, Math.floor((i * bufferLength) / bars));
                         const target = dataArray[binIndex] || 0;
-                        smoothValues[i] += (target - smoothValues[i]) * 0.3;
+                        smoothValues[i] += (target - smoothValues[i]) * blend;
                         const val = smoothValues[i];
                         barHeight = 6 + (val / 255) * 22;
                         intensity = val / 255;
@@ -263,13 +259,6 @@ window.VTC = window.VTC || {};
                     const alpha = isRecordingNow ? (0.7 + intensity * 0.3) : (0.35 + intensity * 0.25);
                     canvasCtx.strokeStyle = `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`;
                     canvasCtx.lineWidth = isRecordingNow ? (2 + intensity * 2) : 1.6;
-                    if (isRecordingNow) {
-                        canvasCtx.shadowColor = `rgba(${col.r}, ${col.g}, ${col.b}, 0.55)`;
-                        canvasCtx.shadowBlur = 6 + intensity * 6;
-                    } else {
-                        canvasCtx.shadowColor = 'transparent';
-                        canvasCtx.shadowBlur = 0;
-                    }
 
                     canvasCtx.beginPath();
                     canvasCtx.moveTo(x1, y1);
@@ -296,22 +285,11 @@ window.VTC = window.VTC || {};
         }
     }
 
-    // Pause on hidden, resume on visible (v4.1.1 behavior).
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-            if (animationFrameId) { cancelAnimationFrame(animationFrameId); animationFrameId = null; }
-        } else if (!animationFrameId) {
-            // Paint one frame synchronously so the canvas never shows stale
-            // pixels after the window reappears; drawVisualizer's finally
-            // block then resumes the rAF loop automatically.
-            drawVisualizer();
-        }
-    });
 
-    // Start immediately at script load. Scripts sit at the end of <body>, so
-    // the canvas exists here. Self-starting guarantees the first ring frame
-    // never waits on async boot work (config/i18n/catalog fetches) elsewhere
-    // in the renderer; hidden windows simply idle until first shown.
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopVisualizer();
+        else startVisualizer();
+    });
     startVisualizer();
 
     function resetVisualizer() {

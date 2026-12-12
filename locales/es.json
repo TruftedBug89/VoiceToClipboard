@@ -138,6 +138,8 @@
  "output.pressEnterNote": "Envía automáticamente una pulsación de tecla Enter tras escribir o pegar la transcripción en la ventana de destino.",
  "output.alwaysCopyLabel": "Guardar siempre en el portapapeles (Ctrl+V)",
  "output.alwaysCopyNote": "Guarda siempre la transcripción en el portapapeles incluso al escribir directamente, para poder pulsar Ctrl+V si falla el pegado.",
+ "appearance.motion": "Animaciones completas",
+ "appearance.motionHint": "Usa la frecuencia de la pantalla incluso si Windows reduce las animaciones.",
  "appearance.idleFade": "Transparencia en reposo",
  "appearance.idleOpacity": "Opacidad en reposo:",
  "appearance.idleOpacityVal": "{n}%",

@@ -231,6 +231,7 @@ async function getSettingsSnapshot(sttService) {
         silenceThreshold: typeof config.silenceThreshold === 'number' ? Math.max(2, Math.min(100, config.silenceThreshold)) : 12,
         ecoMode: config.ecoMode !== false,
         alwaysOnTop: typeof config.alwaysOnTop === 'boolean' ? config.alwaysOnTop : true,
+        smoothMotion: config.smoothMotion === true,
         idleFadeEnabled: config.idleFadeEnabled !== false,
         idleOpacity: typeof config.idleOpacity === 'number' ? Math.max(0.1, Math.min(0.9, config.idleOpacity)) : 0.65,
         geminiModel: config.geminiModel || 'gemini-3.5-flash-lite',

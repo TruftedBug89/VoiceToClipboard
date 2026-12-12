@@ -9,11 +9,11 @@ const { GEMINI_MODELS } = require('../stt/config');
 const root = path.join(__dirname, '..');
 const output = path.join(root, 'dist', 'settings-check');
 const source = process.argv.includes('--packaged')
-    ? path.join(root, 'dist', require('../package.json').version, 'win-unpacked', 'resources', 'app.asar')
+    ? path.join(root, 'dist', 'release', require('../package.json').version, 'win-unpacked', 'resources', 'app.asar')
     : root;
 fs.mkdirSync(output, { recursive: true });
 app.setPath('userData', path.join(output, 'profile'));
-app.disableHardwareAcceleration();
+if (process.argv.includes('--software')) app.disableHardwareAcceleration();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const config = {
     uiLanguage: 'en', sttEngine: 'local', localTier: 'mini', recommendedTier: 'mini',
@@ -99,6 +99,34 @@ async function check() {
             assert.equal(await run("document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth + 1"), true, lang + ' ' + panel);
         }
     }
+
+    window.setSize(800, 690);
+    await click('[aria-controls=panel-output]');
+    for (const mode of ['autotype', 'toast', 'bubble', 'clipboard']) {
+        await click('input[name=output-mode][value=' + mode + ']');
+        await delay(330);
+        assert.equal(config.outputMode, mode);
+        for (const [id, visible] of Object.entries({
+            'paste-key-row': mode === 'bubble', 'autotype-method-row': mode === 'autotype',
+            'always-copy-clipboard-row': mode !== 'clipboard'
+        })) assert.equal(await run("document.getElementById('" + id + "').checkVisibility()"), visible);
+    }
+    await click('[aria-controls=panel-look]');
+    await click('#smooth-motion-checkbox');
+    await delay(350);
+    assert.equal(config.smoothMotion, true);
+    assert.ok(await run("document.documentElement.classList.contains('smooth-motion')"));
+    for (const theme of ['ocean', 'aurora', 'terminal', 'crimson']) {
+        await click('[data-style=' + theme + ']');
+        await delay(350);
+        assert.equal(config.widgetStyle, theme);
+        assert.equal(await run("document.querySelector('#smooth-motion-checkbox').checked"), true);
+        assert.equal(await run("document.querySelector('.style-swatch.active').dataset.style"), theme);
+        assert.equal(await run("document.querySelector('#widget-preview canvas').checkVisibility()"), true);
+        await capture(theme);
+    }
+
+    if (process.argv.includes('--frames')) await measureWidget();
     assert.equal(mediaRequests, 0);
     console.log('Settings smoke test passed in English, Spanish and Chinese.');
 }
@@ -107,3 +135,61 @@ app.whenReady().then(check).then(() => app.exit(0)).catch(error => {
     console.error(error.message);
     app.exit(1);
 });
+
+// Opt in to a visible, non-interactive widget with synthetic frequency data.
+// Count canvas paints, since rAF alone misses a throttled draw loop.
+async function measureWidget() {
+    const widget = new BrowserWindow({
+        width: 232, height: 200, frame: false, transparent: true, show: false,
+        focusable: false, alwaysOnTop: true, skipTaskbar: true,
+        webPreferences: {
+            preload: path.join(source, 'preload.js'), sandbox: false,
+            nodeIntegration: false, contextIsolation: true, backgroundThrottling: false
+        }
+    });
+    widget.setIgnoreMouseEvents(true);
+    await widget.loadFile(path.join(source, 'index.html'));
+    widget.showInactive();
+    await delay(700);
+    const web = widget.webContents;
+    console.log('GPU compositing', app.getGPUFeatureStatus().gpu_compositing);
+    await web.executeJavaScript(`
+        const ctx = document.querySelector('canvas').getContext('2d');
+        const clear = ctx.clearRect.bind(ctx);
+        let paints = 0;
+        ctx.clearRect = (...args) => { paints++; clear(...args); };
+        void 0;
+        function sample() {
+            return new Promise(resolve => requestAnimationFrame(start => {
+                paints = 0;
+                let callbacks = 0;
+                function tick(now) {
+                    callbacks++;
+                    if (now - start < 1000) return requestAnimationFrame(tick);
+                    resolve({ paints, callbacks, rate: Math.round(1000 * paints / (now - start)) });
+                }
+                requestAnimationFrame(tick);
+            }));
+        }
+    `);
+    for (const style of ['idle', 'crimson', 'ocean', 'aurora', 'terminal']) {
+        if (style !== 'idle') {
+            await web.executeJavaScript(`
+                VTC.settings.applyAppearanceSnapshot({ smoothMotion: true, widgetStyle: '${style}' });
+                VTC.recording = { isRecording: true, analyser: {
+                    frequencyBinCount: 32, getByteFrequencyData(a) { a.fill(150); }
+                }};
+                document.body.classList.add('is-recording');
+                document.querySelectorAll('#mic-button,#mic-container').forEach(el => el.classList.add('recording'));
+            `);
+        }
+        await delay(250);
+        const stats = await web.executeJavaScript('sample()');
+        console.log(style, stats);
+        assert.ok(stats.callbacks > 0 && stats.paints >= stats.callbacks - 1);
+        if (process.argv.includes('--capture')) {
+            fs.writeFileSync(path.join(output, 'widget-' + style + '.png'), (await web.capturePage()).toPNG());
+        }
+    }
+    widget.destroy();
+}

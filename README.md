@@ -8,7 +8,9 @@
 
 **[Download for Windows x64](https://github.com/TruftedBug89/VoiceToClipboard/releases/latest)** · [Model guide and CPU tests](docs/MODELS.md) · [Report a bug](https://github.com/TruftedBug89/VoiceToClipboard/issues/new)
 
-The installer creates Start menu and desktop shortcuts. The portable executable runs without installation. Check the release tag for the features in your download. This page describes the 5.1.0 source tree.
+The installer creates Start menu and desktop shortcuts. The portable executable runs without installation. Check the release tag for the features in your download. This page describes the 5.2.0 source tree.
+
+In **Appearance**, turn on **Full motion** to animate at the display refresh rate even when Windows requests reduced motion. Leave it off to follow Windows. To measure canvas paints with simulated audio, run `npm run test:settings -- --frames`. The portable app also accepts `--smooth-motion` to enable and remember this preference.
 
 ## Make your first recording
 

@@ -117,6 +117,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  silenceThreshold,
  ecoMode: effectiveEcoMode,
  alwaysOnTop,
+ smoothMotion: typeof settings.smoothMotion === 'boolean' ? settings.smoothMotion : existing.smoothMotion === true,
  idleFadeEnabled: settings.idleFadeEnabled !== undefined ? settings.idleFadeEnabled !== false : existing.idleFadeEnabled !== false,
  idleOpacity,
  spacePaste: settings.spacePaste !== undefined ? !!settings.spacePaste : !!existing.spacePaste,

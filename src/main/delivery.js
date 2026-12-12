@@ -71,6 +71,7 @@ function bubblePayload(text) {
  const lang = getUiLanguage();
  return {
  text: clipTranscript(text),
+ smoothMotion: config.smoothMotion === true,
  key,
  keyLabel: key === ' ' ? 'SPACE' : key.toUpperCase(),
  title: L('bubble.title', null, lang),

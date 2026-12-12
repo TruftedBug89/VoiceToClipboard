@@ -138,6 +138,8 @@
  "output.pressEnterNote": "Automatically sends an Enter keypress after typing or pasting the transcript into the target window.",
  "output.alwaysCopyLabel": "Always Keep in Clipboard (Ctrl+V)",
  "output.alwaysCopyNote": "Always copies transcript to clipboard even when typing directly, so you can always press Ctrl+V if pasting fails.",
+ "appearance.motion": "Full motion",
+ "appearance.motionHint": "Animate at the display refresh rate even when Windows reduces motion.",
  "appearance.idleFade": "Idle Transparency",
  "appearance.idleOpacity": "Idle Opacity:",
  "appearance.idleOpacityVal": "{n}%",

@@ -62,7 +62,7 @@ window.VTC = window.VTC || {};
         const pct = Math.min(100, Math.max(0, Math.round((vol / METER_MAX) * 100)));
         const threshPct = Math.min(100, Math.max(0, Math.round((threshold / METER_MAX) * 100)));
 
-        noiseMeterBar.style.width = `${pct}%`;
+        noiseMeterBar.style.transform = 'scaleX(' + pct / 100 + ')';
         noiseThresholdMarker.style.left = `${threshPct}%`;
 
         const ratio = threshold > 0 ? vol / threshold : 0;
@@ -106,18 +106,20 @@ window.VTC = window.VTC || {};
             previewSource.connect(settingsPreviewAnalyser);
             if (noiseMeterWrap) noiseMeterWrap.style.display = 'block';
 
-            function renderSettingsMeter() {
+            const dataArr = new Uint8Array(settingsPreviewAnalyser.frequencyBinCount);
+            let lastSample = 0;
+            function renderSettingsMeter(now = performance.now()) {
                 const isSettingsOpen = document.getElementById('settings-modal')?.classList.contains('active');
                 if (!settingsPreviewAnalyser || window.VTC?.recording?.isRecording || !isSettingsOpen) {
                     stopSettingsMicPreview();
                     return;
                 }
-                const bufferLen = settingsPreviewAnalyser.frequencyBinCount;
-                const dataArr = new Uint8Array(bufferLen);
+                const blend = 1 - Math.pow(0.65, (now - lastSample) * 0.06);
+                lastSample = now;
                 settingsPreviewAnalyser.getByteFrequencyData(dataArr);
 
                 const rawVol = calculateSpeechVolume(dataArr);
-                smoothedSpeechVolume = smoothedSpeechVolume * 0.65 + rawVol * 0.35;
+                smoothedSpeechVolume += (rawVol - smoothedSpeechVolume) * blend;
 
                 const threshold = parseInt(silenceThresholdSlider ? silenceThresholdSlider.value : 12) || 12;
                 updateMeterUI(smoothedSpeechVolume, threshold);

@@ -47,7 +47,7 @@ flowchart LR
 | [`src/renderer/i18n.js`](../src/renderer/i18n.js) | UI locale translation `t()`, status message translation `tr()`, DOM `data-i18n` bindings, and floating hint tooltips. |
 | [`src/renderer/audio.js`](../src/renderer/audio.js) | Web Audio oscillator sound cues (chimes, beeps, error tones), mic stream capture, Float32 16kHz resampler, and device enumeration. |
 | [`src/renderer/vad.js`](../src/renderer/vad.js) | Speech volume frequency-weighted RMS, percentile math, live noise meter, and auto-calibration routine. |
-| [`src/renderer/visualizer.js`](../src/renderer/visualizer.js) | Canvas animation loop rendering 4 theme styles: Crimson, Ocean, Aurora, and Terminal. |
+| [`src/renderer/visualizer.js`](../src/renderer/visualizer.js) | Display-synchronized canvas shared with the inert Appearance preview. The settings snapshot carries `smoothMotion` (default false) to override system reduced motion in the widget, settings and paste bubble. Theme styles: Crimson, Ocean, Aurora, and Terminal. |
 | [`src/renderer/interaction.js`](../src/renderer/interaction.js) | Custom pointer drag handling (`setPointerCapture`), click-through hover synchronization, and hotkey capture. |
 | [`src/renderer/settings-panels.js`](../src/renderer/settings-panels.js) | Section navigation, Gemini source status and explicit save or removal. |
 | [`src/renderer/settings-ui.js`](../src/renderer/settings-ui.js) | Model catalog dropdown, download progress with ETA, sliders, theme swatches, and history UI. |

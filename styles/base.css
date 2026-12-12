@@ -42,11 +42,9 @@
  align-items: center;
  gap: 6px;
  padding: 4px 6px;
- background: rgba(14, 14, 18, 0.55);
+ background: rgba(22, 24, 32, 0.97);
  border: 1px solid rgba(255, 255, 255, 0.1);
  border-radius: 999px;
- backdrop-filter: blur(12px);
- -webkit-backdrop-filter: blur(12px);
  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
  opacity: 0;
  transform: translateY(-8px) scale(0.88);
@@ -75,8 +73,7 @@
  cursor: pointer;
  border: 1px solid var(--border-glass);
  color: var(--text-main);
- transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
- backdrop-filter: blur(10px);
+ transition: transform .14s ease, background-color .14s ease;
  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
  }
 
@@ -165,9 +162,8 @@
  align-items: center;
  justify-content: center;
  cursor: pointer;
- transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+ transition: transform .16s ease-out, border-color .16s ease;
  box-shadow: 0 8px 25px rgba(0,0,0,0.5);
- backdrop-filter: blur(10px);
  }
 
  #mic-button:hover {
@@ -186,36 +182,12 @@
  }
 
  @keyframes mic-live {
- 0%, 100% {
- transform: scale(1);
- box-shadow: 
- 0 0 0 1.5px color-mix(in srgb, var(--primary-hover) 85%, transparent),
- 0 0 18px color-mix(in srgb, var(--primary) 65%, transparent),
- 0 0 34px color-mix(in srgb, var(--primary) 30%, transparent),
- 0 8px 24px rgba(0,0,0,0.45);
- }
- 50% {
- transform: scale(1.045);
- box-shadow: 
- 0 0 0 2.5px color-mix(in srgb, var(--primary-hover) 100%, transparent),
- 0 0 28px color-mix(in srgb, var(--primary) 85%, transparent),
- 0 0 52px color-mix(in srgb, var(--primary-hover) 50%, transparent),
- 0 10px 28px rgba(0,0,0,0.5);
- }
+ 0%, 100% { transform: scale(1); }
+ 50% { transform: scale(1.045); }
  }
 
- /* Subtle ambient idle pulse - very soft glow when not recording */
- #mic-button:not(.recording):not(.transcribing):not(.show-check) {
- animation: idle-pulse 3.5s ease-in-out infinite;
- }
-
- @keyframes idle-pulse {
- 0%, 100% {
- box-shadow: 0 8px 25px rgba(0,0,0,0.5), 0 0 0 transparent;
- }
- 50% {
- box-shadow: 0 8px 25px rgba(0,0,0,0.5), 0 0 12px color-mix(in srgb, var(--primary) 15%, transparent);
- }
+ #mic-button.recording {
+ box-shadow: 0 0 18px color-mix(in srgb, var(--primary) 55%, transparent), 0 6px 16px #0005;
  }
 
  /* Springy pop on start (overrides mic-live while active) */
@@ -252,8 +224,8 @@
  }
 
  @keyframes aura-breathe {
- 0%, 100% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.7; filter: blur(8px); }
- 50% { transform: translate(-50%, -50%) scale(1.3); opacity: 1; filter: blur(12px); }
+ 0%, 100% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.7; }
+ 50% { transform: translate(-50%, -50%) scale(1.3); opacity: 1; }
  }
 
  /* Sonar rings radiating while recording */
