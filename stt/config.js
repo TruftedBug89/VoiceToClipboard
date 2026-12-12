@@ -1,9 +1,10 @@
 const CONFIG_VERSION = 6;
-const VALID_TIERS = new Set(['tiny', 'mini', 'parakeet', 'zh-light', 'light', 'big', 'zh-big']);
+const { MODEL_REGISTRY, getModelKey: deriveLocalModelKey } = require('./model-registry');
+const VALID_TIERS = new Set(Object.values(MODEL_REGISTRY).map(model => model.tier));
 const WIDGET_STYLES = ['crimson', 'ocean', 'aurora', 'terminal'];
 const VALID_OUTPUT_MODES = new Set(['clipboard', 'bubble', 'toast', 'autotype']);
 const VALID_AUTOTYPE_METHODS = new Set(['unicode', 'paste']);
-const GEMINI_MODELS = Object.freeze(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite']);
+const GEMINI_MODELS = Object.freeze(['gemini-transcribe-1', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite']);
 function resolveGeminiModel(value) {
  return GEMINI_MODELS.includes(value) ? value : GEMINI_MODELS[0];
 }
@@ -54,19 +55,19 @@ function systemRamGB() {
 function recommendedTierForRam(ramGB, language = 'en') {
  if (language === 'zh') return 'zh-light';
  if (language === 'es') return 'mini';
- if (ramGB <= 4) return 'tiny';
+ if (ramGB <= 4) return 'moonshine';
  return 'mini';
 }
 
-// Offline registry: tiers map 1:1 to models, no language selection.
-function deriveLocalModelKey(localTier) {
- if (localTier === 'parakeet') return 'parakeet-v3';
- if (localTier === 'tiny') return 'tiny-multilingual';
- if (localTier === 'mini') return 'mini-multilingual';
- if (localTier === 'zh-light') return 'zh-en-light';
- if (localTier === 'big') return 'big-multilingual';
- if (localTier === 'zh-big') return 'zh-en-big';
- return 'omni-multilingual';
+function speechLanguage(tier, value) {
+ const supported = tier === 'canary' ? ['en', 'es', 'de', 'fr']
+ : ['light', 'big'].includes(tier) ? ['en', 'es', 'zh'] : [];
+ return supported.includes(value) ? value : 'auto';
+}
+
+function localHint(config, fallback, modelKey = config.localModelKey) {
+ const hint = speechLanguage(config.localTier, config.localLanguage);
+ return modelKey === config.localModelKey && hint !== 'auto' ? hint : fallback;
 }
 
 function migrateConfig(input = {}) {
@@ -114,7 +115,7 @@ function migrateConfig(input = {}) {
  const localTier = VALID_TIERS.has(config.localTier)
  ? config.localTier
  : recommendedTierForRam(systemRamGB());
- const localLanguage = 'auto';
+ const localLanguage = speechLanguage(localTier, config.localLanguage);
 
  return {
  ...config,
@@ -146,7 +147,7 @@ function validateSttConfig(input = {}) {
  return {
  sttEngine: settings.sttEngine === 'gemini' ? 'gemini' : 'local',
  localTier,
- localLanguage: 'auto',
+ localLanguage: speechLanguage(localTier, settings.localLanguage),
  localModelKey: deriveLocalModelKey(localTier),
  geminiModel: resolveGeminiModel(settings.geminiModel),
  ecoMode: settings.ecoMode !== false,
@@ -165,7 +166,7 @@ function validateSttConfig(input = {}) {
 }
 
 module.exports = {
- GEMINI_MODELS, resolveGeminiModel,
+ GEMINI_MODELS, resolveGeminiModel, localHint,
  CONFIG_VERSION,
  WIDGET_STYLES,
  deriveLocalModelKey,

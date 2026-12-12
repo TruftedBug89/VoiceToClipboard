@@ -1,7 +1,9 @@
 // main.js
 // Lean entry point orchestrating Electron lifecycle, subsystems, and window services.
 
-const { app, BrowserWindow, screen, Menu } = require('electron');
+const { app, BrowserWindow, screen, Menu, dialog } = require('electron');
+const startupProbe = process.argv.includes('--smoke-startup');
+if (startupProbe) require('./src/main/startup-probe').isolate(app);
 const { SttService } = require('./stt');
 const { logger } = require('./logger');
 const { sanitizeErrorMessage } = require('./stt/error-sanitizer');
@@ -50,11 +52,12 @@ if (!gotTheLock) {
  app.quit();
 } else {
  app.on('second-instance', () => {
- if (windows.mainWindow) {
- if (windows.mainWindow.isMinimized()) windows.mainWindow.restore();
- windows.mainWindow.focus();
- windows.mainWindow.show();
- }
+ // A second launch is an explicit request to find the running app.
+ app.whenReady().then(() => {
+ createMainWindow();
+ ensureWidgetOnScreen();
+ showSettingsWindow();
+ });
  });
 
  const sttService = new SttService({
@@ -99,6 +102,10 @@ if (!gotTheLock) {
  registerIpcHandlers({ sttService, updateTray });
 
  app.whenReady().then(async () => {
+ if (startupProbe) {
+ await require('./src/main/startup-probe').check(app, windows, sttService);
+ return;
+ }
  // Resolve a legacy config before the first default write. This keeps
  // portable/older installs intact and makes first-run detection honest.
  try {
@@ -145,7 +152,11 @@ if (!gotTheLock) {
  }
  await broadcastSettingsChanged(sttService, updateTray);
  };
- backgroundPrepare();
+ backgroundPrepare().catch(() => logger.warn('[main] Background preparation failed.'));
+ }).catch(() => {
+ if (startupProbe) return app.exit(1);
+ dialog.showErrorBox('VoiceToClipboard', 'Startup failed. Please reopen VoiceToClipboard. If the problem persists, reinstall the app.');
+ app.quit();
  });
 
  let isQuitting = false;

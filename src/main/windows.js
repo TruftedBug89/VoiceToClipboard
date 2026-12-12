@@ -56,7 +56,7 @@ function ensureWidgetOnScreen() {
     }
 }
 
-function createMainWindow() {
+function createMainWindow({ show = true } = {}) {
     if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
@@ -79,6 +79,7 @@ function createMainWindow() {
     }
 
     mainWindow = new BrowserWindow({
+        show,
         width: 232,
         height: 200,
         x: windowX,
@@ -102,7 +103,10 @@ function createMainWindow() {
         mainWindow = null;
     });
     mainWindow.loadFile(path.join(__dirname, '../../index.html'))
-        .catch(err => logger.warn(`[windows] widget index.html failed to load: ${err && err.message ? err.message : err}`));
+        .catch(() => {
+            logger.warn('[windows] Widget failed to load.');
+            if (show) showSettingsWindow();
+        });
 
     mainWindow.setIgnoreMouseEvents(true, { forward: true });
 

@@ -6,46 +6,6 @@ window.VTC = window.VTC || {};
 (function () {
  const isSettingsWindow = new URLSearchParams(window.location.search).get('settings') === '1';
 
- // Real vector flags - Windows has no glyphs for regional-indicator emoji
- // (users literally see "US"/"CN" letters), so we render compact inline
- // SVGs instead. Simplified but recognizable at 18x13 px.
- const FLAG_SVGS = Object.freeze({
- US: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#b22234"/><g fill="#fff"><rect y="1.08" width="20" height="1.08"/><rect y="3.23" width="20" height="1.08"/><rect y="5.38" width="20" height="1.08"/><rect y="7.54" width="20" height="1.08"/><rect y="9.69" width="20" height="1.08"/><rect y="11.85" width="20" height="1.08"/></g><rect width="9" height="7.54" fill="#3c3b6e"/><g fill="#fff"><circle cx="1.6" cy="1.5" r=".55"/><circle cx="3.7" cy="1.5" r=".55"/><circle cx="5.8" cy="1.5" r=".55"/><circle cx="7.4" cy="1.5" r=".55"/><circle cx="2.65" cy="2.9" r=".55"/><circle cx="4.75" cy="2.9" r=".55"/><circle cx="6.6" cy="2.9" r=".55"/><circle cx="1.6" cy="4.3" r=".55"/><circle cx="3.7" cy="4.3" r=".55"/><circle cx="5.8" cy="4.3" r=".55"/><circle cx="7.4" cy="4.3" r=".55"/><circle cx="2.65" cy="5.7" r=".55"/><circle cx="4.75" cy="5.7" r=".55"/><circle cx="6.6" cy="5.7" r=".55"/></g><rect width="20" height="14" fill="none" stroke="rgba(255,255,255,.28)" stroke-width=".6"/></svg>',
- ES: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#c60b1e"/><rect y="3.5" width="20" height="7" fill="#ffc400"/><rect width="20" height="14" fill="none" stroke="rgba(255,255,255,.28)" stroke-width=".6"/></svg>',
- CN: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#de2910"/><path d="M3.5 1.8 4.3 4h2.3l-1.85 1.4.7 2.25L3.5 6.3 1.55 7.65l.7-2.25L.4 4h2.3z" fill="#ffde00"/><g fill="#ffde00"><circle cx="7.6" cy="1.6" r=".62"/><circle cx="9" cy="3.1" r=".62"/><circle cx="9" cy="5" r=".62"/><circle cx="7.6" cy="6.5" r=".62"/></g><rect width="20" height="14" fill="none" stroke="rgba(255,255,255,.28)" stroke-width=".6"/></svg>'
- });
- const TIER_FLAG_CODES = Object.freeze({
- parakeet: ['US', 'ES'],
- tiny: ['US'],
- mini: ['US', 'ES'],
- 'zh-light': ['CN', 'US'],
- light: ['US', 'ES', 'CN'],
- big: ['US', 'ES', 'CN'],
- 'zh-big': ['CN', 'US']
- });
- // Expected runtime speed per tier. Level drives a color-coded professional
- // bolt icon; label text comes from locales (models.speed.*).
- const TIER_SPEED = Object.freeze({
- parakeet: { level: 1, key: 'models.speed.balanced' },
- tiny: { level: 3, key: 'models.speed.fastest' },
- mini: { level: 2, key: 'models.speed.fast' },
- 'zh-light': { level: 2, key: 'models.speed.fast' },
- light: { level: 1, key: 'models.speed.balanced' },
- big: { level: 0, key: 'models.speed.thorough' },
- 'zh-big': { level: 0, key: 'models.speed.thorough' }
- });
- const SPEED_BOLT_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6.8.5 1.8 6.9h2.9L4.9 11.5l5.3-6.6H7.2z"/></svg>';
-
- const MODEL_TIER_LABELS = Object.freeze({
- parakeet: { name: 'Parakeet v3' },
- tiny: { name: 'Tiny' },
- mini: { name: 'Mini' },
- 'zh-light': { name: 'Chinese + English (Light)' },
- light: { name: 'Light' },
- big: { name: 'Big' },
- 'zh-big': { name: 'Chinese + English (Big)' }
- });
-
  // CRITICAL: mirrors stt/config.js WIDGET_STYLES. The renderer cannot
  // require() main-process modules, and this identifier was previously
  // undefined here, so the whole IIFE threw ReferenceError at the final
@@ -86,11 +46,8 @@ window.VTC = window.VTC || {};
  const engineBtnLocal = document.getElementById('engine-btn-local');
  const localModelGroup = document.getElementById('local-model-group');
  const localTierSelect = document.getElementById('local-tier-select');
- const modelDropdown = document.getElementById('model-dropdown');
- const modelDropdownBtn = document.getElementById('model-dropdown-btn');
- const modelDropdownCurrent = document.getElementById('model-dropdown-current');
- const modelDropdownChip = document.getElementById('model-dropdown-chip');
- const modelDropdownPanel = document.getElementById('model-dropdown-panel');
+ const picker = window.VTC.modelPicker;
+ const speechLanguage = document.getElementById('speech-language');
  const geminiKeyGroup = document.getElementById('gemini-key-group');
  const uiLanguageSelect = document.getElementById('ui-language-select');
  const modelCard = document.getElementById('model-card');
@@ -150,7 +107,7 @@ window.VTC = window.VTC || {};
  function tierForLanguage(lang) {
  if (lang === 'es') return 'mini';
  if (lang === 'zh') return 'zh-light';
- return (systemRamGB !== null && systemRamGB <= 4) ? 'tiny' : 'mini';
+ return (systemRamGB !== null && systemRamGB <= 4) ? 'moonshine' : 'mini';
  }
 
  function langRecoModelKey() {
@@ -185,196 +142,26 @@ window.VTC = window.VTC || {};
  langNote.style.display = 'none';
  }
  }
- if (modelDropdownPanel && modelCatalog.length) buildModelDropdown();
- }
-
- function dropdownSubLabel(model) {
- const t = window.VTC?.i18n?.t || ((k) => k);
- // Name lives on line 1; the sub line carries only facts.
- const size = formatDownloadSize(model.downloadBytes);
- const ram = String(model.ramEstimate || t('model.sizePending')).trim();
- return `${size} · ${ram}`;
+ if (modelCatalog.length) buildModelDropdown();
  }
 
  function buildModelDropdown() {
- if (!modelDropdownPanel) return;
- const t = window.VTC?.i18n?.t || ((k) => k);
- modelDropdownPanel.replaceChildren();
- for (const model of modelCatalog) {
- const lbl = MODEL_TIER_LABELS[model.tier] || { name: model.name };
- const row = document.createElement('button');
- row.type = 'button';
- row.className = 'model-option';
- row.dataset.tier = model.tier;
- row.setAttribute('role', 'option');
-
- const main = document.createElement('span');
- main.className = 'mo-main';
-
- // Line 1: real vector flags + localized name (+ chips).
- const line = document.createElement('span');
- line.className = 'mo-line';
- const flags = document.createElement('span');
- flags.className = 'mo-flags';
- for (const code of (TIER_FLAG_CODES[model.tier] || [])) {
- const f = document.createElement('span');
- f.className = 'mo-flag';
- f.innerHTML = FLAG_SVGS[code] || '';
- flags.appendChild(f);
- }
- const name = document.createElement('span');
- name.className = 'mo-name';
- name.textContent = t('models.tier.' + model.tier, null, lbl.name);
- if (model.tier === recommendedTier) {
- const chip = document.createElement('span');
- chip.className = 'mo-chip';
- chip.textContent = t('models.recommended', null, '⭐ Recommended');
- name.appendChild(chip);
- }
- line.append(flags, name);
-
- // Line 2: size · RAM estimate.
- const sub = document.createElement('span');
- sub.className = 'mo-sub';
- sub.textContent = dropdownSubLabel(model);
- main.append(line, sub);
-
- // Right side: color-coded speed indicator, then installed state.
- const end = document.createElement('span');
- end.className = 'mo-end';
- const speed = TIER_SPEED[model.tier];
- if (speed) {
- const sp = document.createElement('span');
- sp.className = `mo-speed mo-speed-${speed.level}`;
- sp.innerHTML = SPEED_BOLT_SVG;
- const spTxt = document.createElement('span');
- spTxt.textContent = t(speed.key, null, '');
- sp.appendChild(spTxt);
- sp.title = t(speed.key, null, '');
- end.appendChild(sp);
- }
- if (model.installed) {
- const inst = document.createElement('span');
- inst.className = 'mo-installed';
- inst.title = t('model.installed', null, 'Installed');
- const instSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
- instSvg.setAttribute('viewBox', '0 0 12 12');
- const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
- pathEl.setAttribute('d', 'M2 6.4 4.8 9.2 10 3.4');
- pathEl.setAttribute('fill', 'none');
- pathEl.setAttribute('stroke', 'currentColor');
- pathEl.setAttribute('stroke-width', '1.8');
- pathEl.setAttribute('stroke-linecap', 'round');
- pathEl.setAttribute('stroke-linejoin', 'round');
- instSvg.appendChild(pathEl);
- inst.appendChild(instSvg);
- const instTxt = document.createElement('span');
- instTxt.textContent = t('model.installed', null, 'Installed');
- inst.appendChild(instTxt);
- end.appendChild(inst);
+ picker.render(modelCatalog, localTierSelect.value, recommendedTier);
  }
 
- // Elite quality family: Big and Chinese-Big share ONE identical
- // gold badge so they read as a single top-tier group.
- if (model.tier === 'big' || model.tier === 'zh-big') {
- const best = document.createElement('span');
- best.className = 'mo-chip mo-chip-best';
- best.textContent = t('models.bestQuality', null, 'Best quality');
- end.appendChild(best);
- }
-
- const check = document.createElement('span');
- check.className = 'mo-check';
- check.textContent = '✓';
-
- row.append(main, end, check);
- if (model.installed) row.classList.add('is-installed');
- if (model.tier === (localTierSelect?.value || recommendedTier)) row.classList.add('selected');
- row.addEventListener('click', () => selectModelTier(model.tier));
- modelDropdownPanel.appendChild(row);
- }
- updateDropdownCurrent();
- }
-
- function updateDropdownCurrent() {
- if (!modelDropdownCurrent) return;
- const tier = localTierSelect?.value || recommendedTier;
- const model = modelCatalog.find(m => m.tier === tier);
- const t = window.VTC?.i18n?.t || ((k) => k);
- const lbl = MODEL_TIER_LABELS[tier] || { name: model?.name || 'Light' };
- modelDropdownCurrent.textContent = t('models.tier.' + tier, null, lbl.name);
- if (modelDropdownChip) modelDropdownChip.style.display = tier === recommendedTier ? 'inline-flex' : 'none';
- for (const row of modelDropdownPanel?.querySelectorAll('.model-option') || []) {
- row.classList.toggle('selected', row.dataset.tier === tier);
- row.setAttribute('aria-selected', String(row.dataset.tier === tier));
- }
- }
+ function updateDropdownCurrent() { buildModelDropdown(); }
 
  function selectModelTier(tier) {
- if (localTierSelect && localTierSelect.value !== tier) {
+ if (localTierSelect.value !== tier) {
  localTierSelect.value = tier;
  localTierSelect.dispatchEvent(new Event('change'));
  }
- updateDropdownCurrent();
- closeModelDropdown();
- modelDropdownBtn.focus();
+ buildModelDropdown();
+ picker.close();
  }
 
- modelDropdownPanel.addEventListener('keydown', event => {
- const rows = [...modelDropdownPanel.children];
- const index = rows.indexOf(document.activeElement);
- if (event.key === 'Tab') {
- closeModelDropdown();
- modelDropdownBtn.focus();
- return;
- }
- const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 }[event.key];
- if (next === undefined) return;
- event.preventDefault();
- rows[(next + rows.length) % rows.length]?.focus();
- });
-
- function closeModelDropdown() {
- if (!modelDropdown) return;
- modelDropdown.classList.remove('open');
- if (modelDropdownPanel) modelDropdownPanel.style.display = 'none';
- if (modelDropdownBtn) modelDropdownBtn.setAttribute('aria-expanded', 'false');
- }
-
- if (modelDropdownBtn) {
- modelDropdownBtn.addEventListener('click', () => {
- // Self-heal: an empty panel means the catalog fetch failed or the
- // dropdown was built before the catalog arrived; rebuild (or
- // refetch) so opening it can never show zero options.
- if (!modelDropdownPanel?.childElementCount) {
- if (modelCatalog.length) buildModelDropdown();
- else loadModelCatalog().catch(() => {});
- }
- const open = modelDropdownPanel.style.display !== 'block';
- modelDropdownPanel.style.display = open ? 'block' : 'none';
- modelDropdown.classList.toggle('open', open);
- modelDropdownBtn.setAttribute('aria-expanded', String(open));
- if (open) {
- updateDropdownCurrent();
- modelDropdownPanel.querySelector('.selected')?.focus();
- }
- });
- }
-
- document.addEventListener('click', (e) => {
- if (modelDropdown && modelDropdown.classList.contains('open') && !modelDropdown.contains(e.target)) {
- closeModelDropdown();
- }
- });
- document.addEventListener('keydown', (e) => {
- if (e.key === 'Escape' && modelDropdown?.classList.contains('open')) {
- closeModelDropdown();
- modelDropdownBtn.focus();
- e.stopImmediatePropagation();
- e.preventDefault();
- return;
- }
- });
+ picker.bind(selectModelTier, loadModelCatalog);
+ speechLanguage.addEventListener('change', () => autoSaveSettings());
 
  async function loadModelCatalog() {
  // Only replace the catalog on a valid array: a transient IPC failure
@@ -597,6 +384,7 @@ window.VTC = window.VTC || {};
  await window.api?.saveSttConfig({
  sttEngine: 'local',
  localTier: localTierSelect?.value || 'light',
+ localLanguage: speechLanguage.value || 'auto',
  autoStopEnabled: autoStopCheckbox?.checked || false,
  autoStopSeconds: parseFloat(autoStopSecondsSelect?.value || '3.5'),
  silenceThreshold: parseInt(silenceThresholdSlider ? silenceThresholdSlider.value : 12) || 12,
@@ -672,6 +460,7 @@ window.VTC = window.VTC || {};
  if (requestId !== modelStatusRequestId) return;
  const catalogModel = modelCatalog.find(m => m.key === modelKey);
  if (catalogModel && res) catalogModel.installed = !!res.downloaded;
+ buildModelDropdown();
  renderModelCard();
  }
 
@@ -915,7 +704,7 @@ window.VTC = window.VTC || {};
  sttEngine: engine,
  uiLanguage: uiLanguageSelect ? uiLanguageSelect.value : (window.VTC?.i18n?.uiLang || 'en'),
  localTier,
- localLanguage: 'auto',
+ localLanguage: speechLanguage.value || 'auto',
  autoStopEnabled,
  autoStopSeconds,
  silenceThreshold,
@@ -1001,9 +790,10 @@ window.VTC = window.VTC || {};
  await window.VTC?.interaction?.loadHotkey();
  if (requestId !== refreshRequestId) return;
  applyModelRecommendation(sttConfig);
- document.getElementById('gemini-model').value = sttConfig.geminiModel || 'gemini-3.5-flash-lite';
+ document.getElementById('gemini-model').value = sttConfig.geminiModel || 'gemini-transcribe-1';
  setEngine(sttConfig?.sttEngine || 'local');
  if (localTierSelect) localTierSelect.value = sttConfig?.localTier || recommendedTier;
+ picker.languages(localTierSelect.value, sttConfig?.localLanguage);
  updateDropdownCurrent();
  updateLocalModelUi();
  if (finishSoundCheckbox) finishSoundCheckbox.checked = sttConfig?.playFinishSound !== false;
@@ -1163,9 +953,8 @@ window.VTC = window.VTC || {};
  // modal so focus can never land on the widget behind it.
  document.addEventListener('keydown', (e) => {
  const modalActive = isSettingsWindow || (settingsModal && settingsModal.classList.contains('active'));
- if (!modalActive) return;
+ if (!modalActive || picker.isOpen()) return;
  if (e.key === 'Escape') {
- if (modelDropdown?.classList.contains('open')) return; // dropdown owns ESC
  e.preventDefault();
  e.stopPropagation();
  closeSettings();
@@ -1219,6 +1008,7 @@ window.VTC = window.VTC || {};
 
  if (localTierSelect) {
  localTierSelect.addEventListener('change', () => {
+ picker.languages(localTierSelect.value);
  updateLocalModelUi();
  checkModelStatus();
  autoSaveSettings();
@@ -1346,13 +1136,12 @@ window.VTC = window.VTC || {};
 
  window.VTC.settings = {
  WIDGET_STYLES,
- MODEL_TIER_LABELS,
  loadModelCatalog,
  renderModelCard,
  buildModelDropdown,
  updateDropdownCurrent,
  selectModelTier,
- closeModelDropdown,
+ closeModelDropdown: picker.close,
  applyModelRecommendation,
  rebuildModelViews: () => {
  if (modelCatalog && modelCatalog.length) {

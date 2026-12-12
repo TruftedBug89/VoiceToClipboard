@@ -88,15 +88,25 @@
 <!-- Local Model Selector -->
 <div class="input-group hidden-element" id="local-model-group">
 <label data-i18n="models.label" for="model-dropdown-btn">Offline Local Models</label>
-<div class="model-dropdown" id="model-dropdown">
-<button aria-expanded="false" aria-haspopup="listbox" class="model-dropdown-btn" id="model-dropdown-btn" type="button">
-<span class="model-dropdown-current" data-i18n="models.loading" id="model-dropdown-current">Loading models…</span>
-<span class="model-dropdown-chip hidden-element" data-i18n="models.recommended" id="model-dropdown-chip">⭐ Recommended</span>
-<span class="model-dropdown-chev" id="model-dropdown-chev">▾</span>
+<button aria-haspopup="dialog" aria-controls="model-picker" class="model-dropdown-btn" id="model-dropdown-btn" type="button">
+<span class="model-dropdown-current" data-i18n="models.loading" id="model-dropdown-current"></span>
+<span class="model-dropdown-chip" data-i18n="models.recommended" id="model-dropdown-chip"></span>
+<span class="picker-change" data-i18n="picker.change"></span>
 </button>
-<div class="model-dropdown-panel hidden-element" id="model-dropdown-panel" role="listbox"></div>
-</div>
+<dialog id="model-picker" aria-labelledby="picker-title">
+<header><h3 id="picker-title" data-i18n="picker.title"></h3>
+<button type="button" id="picker-close" data-i18n="picker.close"></button></header>
+<label class="picker-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input type="search" id="picker-query" aria-labelledby="picker-title" autocomplete="off" autofocus/></label>
+<div id="picker-filters"></div>
+<div class="picker-count" role="status" id="picker-count"></div>
+<div id="model-dropdown-panel"></div>
+</dialog>
 <select aria-hidden="true" id="local-tier-select" class="hidden-element">
+<option data-i18n="models.tier.moonshine" value="moonshine">Moonshine Tiny EN</option>
+<option data-i18n="models.tier.canary" value="canary">Canary 180M Flash</option>
+<option data-i18n="models.tier.x-asr" value="x-asr">X-ASR</option>
+<option data-i18n="models.tier.rumble" value="rumble">Rumble-2-Flash</option>
 <option data-i18n="models.tier.parakeet" value="parakeet">Parakeet</option>
 <option data-i18n="models.tier.tiny" value="tiny">Tiny</option>
 <option data-i18n="models.tier.mini" value="mini">Mini</option>
@@ -115,6 +125,10 @@
 <span class="status-pill" id="model-card-status"></span>
 </div>
 <div id="model-card-desc" class="model-card-desc-text"></div>
+<div id="speech-language-row" hidden>
+<label for="speech-language" data-i18n="picker.language"></label>
+<select id="speech-language"></select>
+</div>
 <div id="model-card-license" class="model-card-license-text"></div>
 <div id="model-card-action" class="model-card-action-box"></div>
 <div id="model-download-progress" class="hidden-element model-download-progress-box">
@@ -146,6 +160,7 @@
 <div class="input-group" id="gemini-key-group" hidden>
 <label for="gemini-model" data-i18n="gemini.model"></label>
 <select id="gemini-model">
+<option value="gemini-transcribe-1">Gemini Transcribe 1</option>
 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
 <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
 <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
@@ -441,6 +456,7 @@
 <script src="src/renderer/visualizer.js"></script>
 <script src="src/renderer/interaction.js"></script>
 <script src="src/renderer/settings-panels.js"></script>
+<script src="src/renderer/model-picker.js"></script>
 <script src="src/renderer/settings-ui.js"></script>
 <script src="src/renderer/recording.js"></script>
 <script src="renderer.js"></script>

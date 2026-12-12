@@ -32,7 +32,9 @@ flowchart LR
 | [`src/main/history-store.js`](../src/main/history-store.js) | Atomic serialized history store, query filtering, delete/clear, and multi-format export (JSON/CSV/TXT). |
 | [`src/main/recordings-store.js`](../src/main/recordings-store.js) | Audio payload measurement, disk saving (`recording_*.wav` or `.webm`), and Explorer open action. |
 | [`src/main/gemini-access.js`](../src/main/gemini-access.js) | Resolves the active source and protects new overrides with Electron safeStorage. |
-| [`src/main/gemini.js`](../src/main/gemini.js) | Gemini STT transcriber with three-model failover, 24h quota cooldowns, and prompt localization. |
+| [`src/main/gemini.js`](../src/main/gemini.js) | Gemini STT transcriber with four-model failover, 24h quota cooldowns, and prompt localization. |
+| [`src/main/gemini-transcription.js`](../src/main/gemini-transcription.js) | Adapts the stateless Transcribe 1 Interactions request and Flash generateContent responses to plain text. |
+| [`stt/recognizer-config.js`](../stt/recognizer-config.js) | Maps verified filenames and language choices to CPU recognizers. |
 | [`src/main/windows.js`](../src/main/windows.js) | Widget and Settings window creation, geometry validation, click-through hover polling, and snapshot broadcasting. |
 | [`src/main/tray.js`](../src/main/tray.js) | System tray creation, fallback base64 icon, dynamic menu with Always-on-Top toggle, and cleanup. |
 | [`src/main/hotkeys.js`](../src/main/hotkeys.js) | Global `uiohook-napi` keyboard and mouse hotkey listeners, keycode translation, and hotkey recording. |
@@ -50,7 +52,8 @@ flowchart LR
 | [`src/renderer/visualizer.js`](../src/renderer/visualizer.js) | Display-synchronized canvas shared with the inert Appearance preview. The settings snapshot carries `smoothMotion` (default false) to override system reduced motion in the widget, settings and paste bubble. Theme styles: Crimson, Ocean, Aurora, and Terminal. |
 | [`src/renderer/interaction.js`](../src/renderer/interaction.js) | Custom pointer drag handling (`setPointerCapture`), click-through hover synchronization, and hotkey capture. |
 | [`src/renderer/settings-panels.js`](../src/renderer/settings-panels.js) | Section navigation, Gemini source status and explicit save or removal. |
-| [`src/renderer/settings-ui.js`](../src/renderer/settings-ui.js) | Model catalog dropdown, download progress with ETA, sliders, theme swatches, and history UI. |
+| [`src/renderer/model-picker.js`](../src/renderer/model-picker.js) | Searchable offline model dialog, language filters and speech hint selector. |
+| [`src/renderer/settings-ui.js`](../src/renderer/settings-ui.js) | Model selection, download progress with ETA, sliders, theme swatches, and history UI. |
 | [`src/renderer/recording.js`](../src/renderer/recording.js) | Recording state machine (start, stop, cancel), VAD silence watchdog, transcription dispatch, and Transcribe Again retry. |
 
 ---
@@ -60,8 +63,8 @@ flowchart LR
 | Channel | Direction | Request Payload | Return Value / Behavior |
 | :--- | :--- | :--- | :--- |
 | `get-stt-config` | Invoke | none | Returns current settings snapshot object. |
-| `save-stt-config` | Invoke | `settings: object` | Persists config, broadcasts updates, returns `{ success }`. |
-| `get-model-catalog` | Invoke | none | Returns array of seven offline models with status and sizes. |
+| `save-stt-config` | Invoke | `settings: object` | Validates `localLanguage` for Canary and Whisper. Persists config, broadcasts updates, returns `{ success }`. |
+| `get-model-catalog` | Invoke | none | Returns array of eleven offline models with status and sizes. |
 | `download-local-model`| Invoke | `modelKey: string` | Downloads and verifies model archive atomically. |
 | `cancel-local-model-download` | Invoke | `modelKey?: string` | Cancels in-flight download stream. |
 | `remove-local-model` | Invoke | `modelKey: string` | Deletes local model files from disk. |

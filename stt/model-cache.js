@@ -200,7 +200,9 @@ async function extractArchive(archivePath, destination, archiveType = 'tar', exp
  // makes extraction ~3× faster and keeps the installed size honest.
  const filter = expectedFiles && expectedFiles.length ? (entryPath, entry) => {
  if (entry && entry.type === 'Directory') return true;
- return expectedFiles.includes(String(entryPath || '').split('/').pop());
+ // Archives contain one model root. Preserve nested tokenizer paths.
+ const file = String(entryPath || '').replace(/^\.\//, '');
+ return expectedFiles.includes(file) || expectedFiles.includes(file.slice(file.indexOf('/') + 1));
  } : undefined;
  if (archiveType === 'zip') {
  let yauzl;
@@ -611,6 +613,7 @@ class ModelCache {
 
 module.exports = {
  ModelCache,
+ extractArchive,
  findModelRoot,
  hashFile,
  downloadFile,

@@ -81,7 +81,7 @@ test('normalizes invalid STT settings to a safe multilingual selection', () => {
         localTier: 'mini',
         localLanguage: 'auto',
         localModelKey: 'mini-multilingual',
-        geminiModel: 'gemini-3.5-flash-lite',
+        geminiModel: 'gemini-transcribe-1',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -101,7 +101,7 @@ test('normalizes invalid STT settings to a safe multilingual selection', () => {
         localTier: 'mini',
         localLanguage: 'auto',
         localModelKey: 'mini-multilingual',
-        geminiModel: 'gemini-3.5-flash-lite',
+        geminiModel: 'gemini-transcribe-1',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -123,7 +123,7 @@ test('preserves any valid tier through validation', () => {
         localTier: 'zh-light',
         localLanguage: 'auto',
         localModelKey: 'zh-en-light',
-        geminiModel: 'gemini-3.5-flash-lite',
+        geminiModel: 'gemini-transcribe-1',
         ecoMode: true,
         playFinishSound: true,
         saveRecordings: false,
@@ -141,8 +141,8 @@ test('preserves any valid tier through validation', () => {
 
 test('recommends the model tier matching the PC RAM', () => {
     const { recommendedTierForRam } = require('../stt/config');
-    assert.equal(recommendedTierForRam(2), 'tiny');
-    assert.equal(recommendedTierForRam(4), 'tiny');
+    assert.equal(recommendedTierForRam(2), 'moonshine');
+    assert.equal(recommendedTierForRam(4), 'moonshine');
     assert.equal(recommendedTierForRam(6), 'mini');
     assert.equal(recommendedTierForRam(8), 'mini');
     assert.equal(recommendedTierForRam(12), 'mini');
@@ -159,10 +159,10 @@ test('defaults a fresh config to the LOCAL engine and finish-sound on', () => {
     assert.equal(migrated.localLanguage, 'auto');
 });
 
-test('registry contains the seven verified offline models', () => {
+test('registry contains the eleven offline models with pinned archives', () => {
     assert.deepEqual(Object.keys(MODEL_REGISTRY).sort(), [
-        'big-multilingual', 'mini-multilingual', 'omni-multilingual',
-        'parakeet-v3', 'tiny-multilingual', 'zh-en-big', 'zh-en-light'
+        'big-multilingual', 'canary-180m', 'mini-multilingual', 'moonshine-en', 'omni-multilingual',
+        'parakeet-v3', 'rumble-2-flash', 'tiny-multilingual', 'x-asr-zh-en', 'zh-en-big', 'zh-en-light'
     ]);
     assert.equal(getModel('omni-multilingual').backend, 'whisper');
     assert.equal(getModel('big-multilingual').backend, 'whisper');

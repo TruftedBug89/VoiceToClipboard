@@ -31,16 +31,20 @@ Drag the microphone to move it. Use the tray menu to reset its position. Setting
 | Punctuation and capitalization across 25 European languages | Parakeet TDT 0.6B v3 | 465 MiB |
 | Mandarin, Cantonese, English, Japanese or Korean | SenseVoice | 158 MiB |
 | Mandarin and English with more memory available | FireRedASR2 CTC | 496 MiB |
+| English notes on a small device | Moonshine Tiny EN | 28 MiB |
 | English only | Zipformer | 293 MiB |
+| Punctuated Spanish, English, German or French | Canary 180M Flash | 147 MiB |
+| Punctuated Mandarin and English | X-ASR | 130 MiB |
+| Automatic multilingual dictation, experimental | Rumble-2-Flash | 534 MiB |
 | Dictation with a preferred language | Whisper Small or Turbo | 610 or 538 MiB |
 
-Download sizes are approximate. Whisper follows the interface language. The other multilingual models can recognize supported languages without changing the interface. For several short recordings in a row, turn off **Release memory after dictation** to keep the model ready for 20 seconds.
+Choose **Change** to search by task or model, filter by language, or see installed models. Download sizes are approximate. Choose the spoken language for Canary or Whisper independently of the interface. Whisper can also follow the interface language. For several short recordings in a row, turn off **Release memory after dictation** to keep the model ready for 20 seconds.
 
 Local transcription works offline after the initial download. Models are downloaded separately and verified against pinned checksums. Their publishers set the license terms.
 
 ## Use Gemini
 
-Open **Settings → Transcription → Gemini cloud**. Choose a preferred model. The app can try another listed model if a request fails. Audio goes to Google and your account's usage limits and pricing apply.
+Open **Settings → Transcription → Gemini cloud**. Gemini Transcribe 1 is the default for new cloud preferences. It uses verbatim mode with interaction storage disabled. Existing preferences are preserved. The app can try another listed Google model if a request fails. Audio goes to Google and your account's usage limits and pricing apply.
 
 - With **GEMINI_API_KEY** configured in Windows, the app uses it automatically unless you saved an override.
 - To use a different account for this app, enter a replacement and select **Save key**. The field clears after saving. New overrides use [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) under your Windows account.
@@ -64,10 +68,7 @@ npm start
 Windows CI runs the same checks available locally.
 
 ```powershell
-npm test
-npm run check
-npm run check:i18n
-npm run test:settings
+npm run verify
 ```
 
 The Electron smoke test exercises the actual settings renderer with simulated IPC replies. It checks all three locales, model selection, narrow windows and the Gemini override field. It denies microphone requests and makes no cloud requests. [Offline sample results and limitations](docs/MODELS.md) are documented separately.

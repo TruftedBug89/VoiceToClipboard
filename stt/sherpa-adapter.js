@@ -1,21 +1,14 @@
 const { phraseChunks, boostQuietSpeech } = require('./phrase-chunks');
-const path = require('path');
+const { recognizerConfig, languageHint } = require('./recognizer-config');
 const sherpa = require('sherpa-onnx-node');
 const { getModel } = require('./model-registry');
 const { validatePcm } = require('./audio');
-const { numThreadsFor } = require('./threading');
-
-function getRequiredPath(root, fileName) {
- return path.join(root, fileName);
-}
 
 // Whisper decodes a single continuous segment per call and its decoder caps
 // the output at n_text_ctx (~448) tokens, so a long dictation gets truncated
 // mid-sentence even though the recording is complete. Splitting the clip into
 // ~28 s chunks (safely under Whisper's 30 s window) gives every chunk its own
-// token budget; the results are then stitched back together. Most other backends
-// (transducer/CTC/moonshine/sense-voice) decode arbitrary-length audio and
-// are never chunked.
+// token budget; the results are then stitched back together. Other decoders with length limits use phraseChunks.
 const WHISPER_CHUNK_SECONDS = 28;
 const WHISPER_OVERLAP_SECONDS = 1;
 
@@ -95,119 +88,17 @@ class SherpaAdapter {
  }
 
  async load(modelKey, uiLanguage) {
- // Only Whisper requires a concrete locale. Multilingual transducers
- // and SenseVoice must remain reusable across interface changes.
- const backend = getModel(modelKey).backend;
- this._senseVoiceLanguage = 'auto';
- this._whisperLanguage = backend === 'whisper' && ['zh', 'es', 'ja', 'ko'].includes(uiLanguage)
- ? uiLanguage : 'en';
- if (
- this.loaded?.modelKey === modelKey &&
- this.loaded.langHint === this._senseVoiceLanguage &&
- this.loaded.whisperHint === this._whisperLanguage
- ) {
- return this.loaded;
- }
+ const model = getModel(modelKey);
+ const langHint = languageHint(model, uiLanguage);
+ if (this.loaded?.modelKey === modelKey && this.loaded.langHint === langHint) return this.loaded;
  await this.unload();
  const modelPath = await this.cache.getInstalledPath(modelKey);
  if (!modelPath) throw new Error('Model weights are not downloaded yet.');
 
- const registryModel = getModel(modelKey);
-
- let config;
- if (registryModel.backend === 'nemo-transducer' || registryModel.backend === 'zipformer') {
- const ef = registryModel.expectedFiles || [];
- const encFile = ef.find(f => f.includes('encoder')) || 'encoder.int8.onnx';
- const decFile = ef.find(f => f.includes('decoder')) || 'decoder.int8.onnx';
- const joinFile = ef.find(f => f.includes('joiner')) || 'joiner.int8.onnx';
- const tokFile = ef.find(f => f.includes('tokens')) || 'tokens.txt';
- config = {
- featConfig: { sampleRate: 16000, featureDim: 80 },
- modelConfig: {
- transducer: {
- encoder: getRequiredPath(modelPath, encFile),
- decoder: getRequiredPath(modelPath, decFile),
- joiner: getRequiredPath(modelPath, joinFile)
- },
- tokens: getRequiredPath(modelPath, tokFile)
- }
- };
- } else if (registryModel.backend === 'sense-voice') {
- config = {
- featConfig: { sampleRate: 16000, featureDim: 80 },
- modelConfig: {
- senseVoice: {
- model: getRequiredPath(modelPath, 'model.int8.onnx'),
- language: this._senseVoiceLanguage || 'auto',
- useInverseTextNormalization: 1
- },
- tokens: getRequiredPath(modelPath, 'tokens.txt')
- }
- };
- } else if (registryModel.backend === 'fire-red-asr-ctc') {
- config = {
- featConfig: { sampleRate: 16000, featureDim: 80 },
- modelConfig: {
- fireRedAsrCtc: {
- model: getRequiredPath(modelPath, 'model.int8.onnx')
- },
- tokens: getRequiredPath(modelPath, 'tokens.txt')
- }
- };
- } else if (registryModel.backend === 'whisper') {
- // Whisper model files use a model-specific prefix (e.g. small-encoder.int8.onnx,
- // large-v3-turbo-decoder.int8.onnx). Find them from expectedFiles.
- const ef = registryModel.expectedFiles;
- const encFile = ef.find(f => f.includes('encoder')) || 'encoder.int8.onnx';
- const decFile = ef.find(f => f.includes('decoder')) || 'decoder.int8.onnx';
- const tokFile = ef.find(f => f.includes('tokens')) || 'tokens.txt';
- config = {
- featConfig: { sampleRate: 16000, featureDim: 80 },
- modelConfig: {
- whisper: {
- encoder: getRequiredPath(modelPath, encFile),
- decoder: getRequiredPath(modelPath, decFile),
- // sherpa-onnx rejects language 'auto' for Whisper: the C++
- // decoder aborts the whole process at decode time
- // ("Invalid language: auto"). A concrete language token must
- // be chosen; fall back to English like a transparent default.
- language: this._whisperLanguage || 'en',
- task: 'transcribe',
- tailPaddings: 1000
- },
- tokens: getRequiredPath(modelPath, tokFile)
- }
- };
- } else if (registryModel.backend === 'moonshine') {
- const fs = require('fs');
- const pre = getRequiredPath(modelPath, 'preprocess.onnx');
- const enc = fs.existsSync(path.join(modelPath, 'encode.int8.onnx')) ? 'encode.int8.onnx' : 'encode.onnx';
- const unc = fs.existsSync(path.join(modelPath, 'uncached_decode.int8.onnx')) ? 'uncached_decode.int8.onnx' : 'uncached_decode.onnx';
- const cas = fs.existsSync(path.join(modelPath, 'cached_decode.int8.onnx')) ? 'cached_decode.int8.onnx' : 'cached_decode.onnx';
- config = {
- featConfig: { sampleRate: 16000, featureDim: 80 },
- modelConfig: {
- moonshine: {
- preprocessor: pre,
- encoder: getRequiredPath(modelPath, enc),
- uncachedDecoder: getRequiredPath(modelPath, unc),
- cachedDecoder: getRequiredPath(modelPath, cas)
- },
- tokens: getRequiredPath(modelPath, 'tokens.txt')
- }
- };
- } else {
- throw new Error('Unsupported Sherpa model backend.');
- }
-
- // Native bindings read CPU options from OfflineModelConfig.
- Object.assign(config.modelConfig, {
- numThreads: numThreadsFor(modelKey, registryModel.backend),
- provider: 'cpu',
- debug: 0
- });
+ const config = recognizerConfig(model, modelPath, langHint);
  const recognizer = await sherpa.OfflineRecognizer.createAsync(config);
- this.loaded = { modelKey, recognizer, modelPath, langHint: this._senseVoiceLanguage, whisperHint: this._whisperLanguage };
+ if (!recognizer) throw new Error('Offline recognizer initialization failed.');
+ this.loaded = { modelKey, recognizer, modelPath, langHint };
  return this.loaded;
  }
 
@@ -234,10 +125,11 @@ class SherpaAdapter {
  }
  };
 
- if (modelKey === 'parakeet-v3') {
+ const registryModel = getModel(modelKey);
+ if (modelKey === 'parakeet-v3' || registryModel.phraseLimit) {
  const parts = [];
- for (const chunk of phraseChunks(samples, sampleRate)) {
- const text = await decodeChunk(boostQuietSpeech(chunk));
+ for (const chunk of phraseChunks(samples, sampleRate, registryModel.phraseLimit)) {
+ const text = await decodeChunk(modelKey === 'parakeet-v3' ? boostQuietSpeech(chunk) : chunk);
  if (text) parts.push(text);
  }
  return parts.join(' ');
@@ -246,7 +138,6 @@ class SherpaAdapter {
  // Whisper caps each decode at n_text_ctx (~448) tokens, truncating long
  // dictations. Split long clips into overlapping ~28 s chunks so every
  // chunk gets its own token budget, then stitch with overlap dedup.
- const registryModel = getModel(modelKey);
  if (registryModel.backend === 'whisper' && samples.length > Math.round(WHISPER_CHUNK_SECONDS * sampleRate)) {
  const parts = [];
  for (const { start, end } of whisperChunkPlan(samples.length, sampleRate)) {

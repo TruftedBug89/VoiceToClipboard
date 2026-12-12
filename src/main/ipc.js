@@ -1,6 +1,7 @@
 // src/main/ipc.js
 // Typed IPC handler registration connecting renderer requests to backend subsystems.
 
+const { localHint } = require('../../stt/config');
 const { sourceStatus, protectOverride } = require('./gemini-access');
 const { ipcMain, safeStorage, BrowserWindow, clipboard, dialog } = require('electron');
 const path = require('path');
@@ -91,7 +92,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  if (event.sender !== windows.mainWindow?.webContents) return;
  const config = loadConfig();
  if (config.sttEngine !== 'local') return;
- if (active === true) sttService.prepareRecording(config.localModelKey, getUiLanguage()).catch(() => {});
+ if (active === true) sttService.prepareRecording(config.localModelKey, localHint(config, getUiLanguage())).catch(() => {});
  else if (active === false) sttService.unloadAll().catch(() => {});
  });
 
@@ -145,7 +146,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  if (alwaysOnTop) windows.mainWindow.setAlwaysOnTop(true, 'screen-saver');
  else windows.mainWindow.setAlwaysOnTop(false);
  }
- if (stt.sttEngine !== existing.sttEngine || stt.localTier !== existing.localTier ||
+ if (stt.sttEngine !== existing.sttEngine || stt.localTier !== existing.localTier || stt.localLanguage !== existing.localLanguage ||
  (effectiveEcoMode && existing.ecoMode === false)) await sttService.unloadAll();
  await broadcastSettingsChanged(sttService, updateTray);
  return { success: true };
@@ -258,7 +259,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  pcm: request.pcm,
  sampleRate: request.sampleRate || 16000,
  ecoMode: config.ecoMode !== false,
- uiLanguage: uiLang
+ uiLanguage: localHint(config, uiLang, request.modelKey)
  });
  if (!r.success) lastErrorText = `${r.code || 'ERR'}: ${r.error || ''}`;
  else {

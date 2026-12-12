@@ -39,7 +39,7 @@ async function check() {
     const run = script => web.executeJavaScript(script);
     const click = selector => run('document.querySelector(' + JSON.stringify(selector) + ').click()');
     async function capture(name) {
-        if (!process.argv.includes('--capture')) return;
+        if (!process.argv.includes('--capture') && !(process.argv.includes('--picker-only') && (name.endsWith('-picker') || name === 'transcription'))) return;
         await web.capturePage();
         await delay(180);
         const image = await web.capturePage();
@@ -65,9 +65,28 @@ async function check() {
     await capture('transcription');
     await click('#model-dropdown-btn');
     await capture('models');
+    assert.equal(await run("document.querySelector('#model-picker').open"), true);
+    await click('[data-filter=es]');
+    assert.equal(await run("!!document.querySelector('[data-tier=moonshine]')"), false);
+    await run("const q = document.getElementById('picker-query'); q.value = 'Canary'; q.dispatchEvent(new Event('input'))");
+    assert.equal(await run("document.querySelectorAll('.model-option').length"), 1);
+    await click('[data-tier=canary]');
+    await delay(350);
+    assert.equal(config.localTier, 'canary');
+    await run("const speech = document.getElementById('speech-language'); speech.value = 'es'; speech.dispatchEvent(new Event('change'))");
+    await delay(350);
+    assert.equal(config.localLanguage, 'es');
+    await click('#model-dropdown-btn');
+    await click('[data-filter=installed]');
+    assert.equal(await run("document.querySelectorAll('.model-option').length"), 0);
+    await click('#picker-close');
+    await click('#model-dropdown-btn');
     await click('[data-tier=parakeet]');
     await delay(350);
     assert.equal(config.localTier, 'parakeet');
+    assert.equal(config.localLanguage, 'auto');
+    assert.equal(await run("document.getElementById('speech-language-row').hidden"), true);
+    assert.equal(await run("document.getElementById('gemini-model').value"), GEMINI_MODELS[0]);
     await click('#engine-btn-gemini');
     await delay(350);
     assert.equal(config.sttEngine, 'gemini');
@@ -88,6 +107,13 @@ async function check() {
         await run("document.querySelector('#ui-language-select').value = '" + lang + "'; document.querySelector('#ui-language-select').dispatchEvent(new Event('change'))");
         await delay(350);
         assert.equal(config.uiLanguage, lang);
+        await click('[aria-controls=panel-speech]');
+        await click('#engine-btn-local');
+        await delay(350);
+        await click('#model-dropdown-btn');
+        assert.equal(await run("document.getElementById('model-picker').scrollWidth <= document.getElementById('model-picker').clientWidth + 1"), true);
+        await capture(lang + '-picker');
+        await click('#picker-close');
         for (const panel of ['speech', 'record', 'output', 'history', 'look']) {
             await click('[aria-controls=panel-' + panel + ']');
             await delay(60);

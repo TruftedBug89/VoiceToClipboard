@@ -1,6 +1,7 @@
 // src/main/gemini.js
 // Cloud Gemini STT client with failover ladder, 24h quota cooldowns, and prompt localization.
 
+const { requestTranscript } = require('./gemini-transcription');
 const { GoogleGenAI } = require('@google/genai');
 const { getApiKeys, loadConfig, saveConfig, cooldownKey, getUiLanguage } = require('./config-store');
 const { logger } = require('../../logger');
@@ -80,7 +81,7 @@ function getPromptForLang(lang) {
 const GENERATE_TIMEOUT_MS = 60000;
 function generateWithTimeout(ai, params) {
  let timer;
- const inner = ai.models.generateContent(params);
+ const inner = requestTranscript(ai, params);
  inner.catch(() => {});
  const timeout = new Promise((_, reject) => {
  timer = setTimeout(() => reject(new Error('Gemini request timed out')), GENERATE_TIMEOUT_MS);
@@ -139,14 +140,9 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  for (const model of chain) {
  for (let attempt = 0; attempt < 2; attempt++) {
  try {
- const response = await generateWithTimeout(ai, {
- model,
- contents: [
- { inlineData: { data: audioB64, mimeType } },
- getPromptForLang(lang)
- ]
+ const transcript = await generateWithTimeout(ai, {
+ model, audioB64, mimeType, prompt: getPromptForLang(lang)
  });
- const transcript = (response.text ?? '').trim();
  if (!transcript) {
  return { success: false, code: 'NO_SPEECH', error: 'No speech detected.' };
  }
@@ -182,7 +178,7 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  // A model quota failure does not imply a different model is blocked.
  break;
  }
- if (error?.status === 404) break;
+ if (error?.status === 404 || error?.status === 400) break;
  if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 400));
  }
  }

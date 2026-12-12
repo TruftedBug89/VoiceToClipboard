@@ -3,8 +3,8 @@ const test = require('node:test');
 const { migrateConfig, validateSttConfig, recommendedTierForRam, WIDGET_STYLES } = require('../stt/config');
 
 test('recommendedTierForRam maps memory to tiers monotonically', () => {
-    assert.equal(recommendedTierForRam(2), 'tiny');
-    assert.equal(recommendedTierForRam(4), 'tiny');
+    assert.equal(recommendedTierForRam(2), 'moonshine');
+    assert.equal(recommendedTierForRam(4), 'moonshine');
     assert.equal(recommendedTierForRam(8), 'mini');
     assert.equal(recommendedTierForRam(16), 'mini');
     assert.equal(recommendedTierForRam(32), 'mini');
@@ -17,7 +17,7 @@ test('WIDGET_STYLES single source of truth exports expected four styles', () => 
 test('validateSttConfig coerces engine/model/tier to safe defaults', () => {
     const v = validateSttConfig({ sttEngine: 'nope', geminiModel: 'evil-model', localTier: 'huge', widgetStyle: 'unknown' });
     assert.equal(v.sttEngine, 'local');
-    assert.equal(v.geminiModel, 'gemini-3.5-flash-lite');
+    assert.equal(v.geminiModel, 'gemini-transcribe-1');
     assert.equal(v.localLanguage, 'auto');
     assert.equal(typeof v.localModelKey, 'string');
     assert.equal(v.ecoMode, true);

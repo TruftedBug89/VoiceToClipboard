@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { CONFIG_VERSION, migrateConfig, validateSttConfig, systemRamGB, recommendedTierForRam, WIDGET_STYLES } = require('../../stt/config');
+const { CONFIG_VERSION, migrateConfig, validateSttConfig, systemRamGB, recommendedTierForRam, WIDGET_STYLES, resolveGeminiModel } = require('../../stt/config');
 const { getModelKey } = require('../../stt/model-registry');
 const { mapUiLanguage, LOCALES } = require('./i18n');
 
@@ -234,7 +234,7 @@ async function getSettingsSnapshot(sttService) {
         smoothMotion: config.smoothMotion === true,
         idleFadeEnabled: config.idleFadeEnabled !== false,
         idleOpacity: typeof config.idleOpacity === 'number' ? Math.max(0.1, Math.min(0.9, config.idleOpacity)) : 0.65,
-        geminiModel: config.geminiModel || 'gemini-3.5-flash-lite',
+        geminiModel: resolveGeminiModel(config.geminiModel),
         uiLanguage: typeof config.uiLanguage === 'string' && LOCALES[config.uiLanguage] ? config.uiLanguage : mapUiLanguage(getSystemLocale()),
         widgetStyle: WIDGET_STYLES.includes(config.widgetStyle) ? config.widgetStyle : 'crimson',
         systemRamGB: systemRamGB(),
