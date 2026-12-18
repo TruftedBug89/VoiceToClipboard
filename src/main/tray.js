@@ -9,7 +9,7 @@ const { L } = require('./i18n');
 
 let tray = null;
 
-function trayMenuForState(alwaysOnTop, callbacks) {
+function trayMenuForState({ alwaysOnTop, liveDictation }, callbacks) {
     const lang = getUiLanguage();
     return Menu.buildFromTemplate([
         {
@@ -30,6 +30,12 @@ function trayMenuForState(alwaysOnTop, callbacks) {
             type: 'checkbox',
             checked: alwaysOnTop,
             click: item => callbacks.onAlwaysOnTopChange?.(item.checked)
+        },
+        {
+            label: L('tray.liveDictation', null, lang),
+            type: 'checkbox',
+            checked: liveDictation,
+            click: item => callbacks.onLiveDictationChange?.(item.checked)
         },
         { type: 'separator' },
         {
@@ -63,7 +69,7 @@ function createTray(callbacks = {}) {
     const lang = getUiLanguage();
     tray.setToolTip(L('tray.tooltip', null, lang));
 
-    tray.setContextMenu(trayMenuForState(loadConfig().alwaysOnTop !== false, callbacks));
+    tray.setContextMenu(trayMenuForState(trayState(), callbacks));
 
     const toggleWindow = () => callbacks.onToggleWindow?.();
     tray.on('click', toggleWindow);
@@ -76,8 +82,13 @@ function updateTrayMenu(callbacks = {}) {
     if (tray) {
         const lang = getUiLanguage();
         tray.setToolTip(L('tray.tooltip', null, lang));
-        tray.setContextMenu(trayMenuForState(loadConfig().alwaysOnTop !== false, callbacks));
+        tray.setContextMenu(trayMenuForState(trayState(), callbacks));
+        }
     }
+
+function trayState() {
+    const config = loadConfig();
+    return { alwaysOnTop: config.alwaysOnTop !== false, liveDictation: config.liveDictation !== false };
 }
 
 function destroyTray() {

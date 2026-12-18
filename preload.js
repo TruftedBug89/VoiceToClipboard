@@ -14,8 +14,9 @@ const LISTEN_CHANNELS = new Set([
  'toggle-recording',
  'open-settings',
  'download-progress',
- 'gemini-fallback',
- 'widget-hover',
+  'gemini-fallback',
+  'widget-hover',
+  'live-update',
 ]);
 
 const listenerMap = new Map();
@@ -68,8 +69,13 @@ contextBridge.exposeInMainWorld('api', {
  removeLocalModel: (modelKey) => ipcRenderer.invoke('remove-local-model', modelKey),
  saveApiKey: value => ipcRenderer.invoke('save-api-key', value),
  removeApiKey: () => ipcRenderer.invoke('remove-api-key'),
- transcribeAudio: (request) => ipcRenderer.invoke('transcribe-audio', request),
- copyDiagnostics: (extra) => ipcRenderer.invoke('copy-diagnostics', extra),
+  transcribeAudio: (request) => ipcRenderer.invoke('transcribe-audio', request),
+  // Live dictation: start a session, stream 16 kHz audio blocks, then end it.
+  beginLiveDictation: (options) => ipcRenderer.invoke('live-begin', options),
+  pushLiveAudio: (sessionId, pcm, level) => ipcRenderer.send('live-audio', sessionId, pcm, level),
+  endLiveDictation: (sessionId, cancel) => ipcRenderer.invoke('live-end', sessionId, cancel),
+  setLiveDictation: (enabled) => ipcRenderer.invoke('set-live-dictation', enabled),
+  copyDiagnostics: (extra) => ipcRenderer.invoke('copy-diagnostics', extra),
  openRecordingsFolder: () => ipcRenderer.invoke('open-recordings-folder'),
 
  // history API

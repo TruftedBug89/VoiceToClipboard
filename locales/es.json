@@ -303,5 +303,13 @@
  "model.rumble-2-flash.name": "Rumble-2-Flash",
  "models.tier.x-asr": "X-ASR",
  "model.x-asr-zh-en.name": "X-ASR",
- "picker.installed": "Instalados"
+ "picker.installed": "Instalados",
+ "status.LIVE": "EN VIVO",
+ "status.LIVE_CLICK_FIELD": "PULSA EN TU CAMPO DE TEXTO",
+ "status.LIVE_NO_FIELD": "SIN CAMPO DE TEXTO",
+ "status.LIVE_PAUSED": "SE ESCRIBIRÁ AL FINAL",
+ "live.title": "Dictado en vivo",
+ "live.label": "Escribir mientras hablas",
+ "live.note": "Escribe cada frase en el campo de texto que estés usando mientras hablas, con tu motor de voz actual. Si el campo pierde el foco, el texto espera y se entrega cuando terminas. Desactívalo para transcribir solo al terminar.",
+ "tray.liveDictation": "Dictado en vivo (escribir mientras hablas)"
 }

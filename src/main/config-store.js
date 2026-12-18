@@ -222,6 +222,7 @@ async function getSettingsSnapshot(sttService) {
         autoStopEnabled: !!config.autoStopEnabled,
         autoStopSeconds: typeof config.autoStopSeconds === 'number' ? Math.max(1.5, Math.min(5, config.autoStopSeconds)) : 3.5,
         outputMode: config.outputMode || 'clipboard',
+        liveDictation: config.liveDictation !== false,
         autotypeMethod: config.autotypeMethod || 'unicode',
         pressEnter: config.pressEnter === true,
         alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,

@@ -19,19 +19,11 @@ window.VTC = window.VTC || {};
     let vadBuffer = null;
 
     // VAD & silence auto-stop state
-    let hasSpoken = false;
-    let speechFramesCount = 0;
-    let silenceStartTime = null;
+    // Created per session from src/renderer/silence-watchdog.js (shared with live dictation).
+    let watchdog = null;
     let recordStartTime = 0;
-    let noiseFloor = null;
-    let silenceAccumMs = 0;
-    let lastFrameTs = 0;
-    let vadDeadMicLogged = false;
     let vadMin = 0, vadMax = 0, vadSum = 0, vadCount = 0;
-    let vadBlockEntries = 0, vadSpeechFrames = 0, vadSilenceFrames = 0, vadErrors = 0;
-    const NOISE_MARGIN = 8;
-    const MIN_VAD_THRESHOLD = 6;
-    const SPEECH_ARM_FRAMES = 3;
+    let vadBlockEntries = 0, vadErrors = 0;
 
     // DOM Elements
     const micBtn = document.getElementById('mic-button');
@@ -133,48 +125,14 @@ window.VTC = window.VTC || {};
             vadBlockEntries++;
             if (vadBlockEntries === 1) log(`[render] VAD block entered | autoStop=true`);
             try {
-                if (noiseFloor === null) {
-                    noiseFloor = Math.max(4, smoothed);
-                } else if (smoothed < noiseFloor) {
-                    noiseFloor = noiseFloor * 0.6 + smoothed * 0.4;
-                }
-                const effectiveThresh = Math.max(MIN_VAD_THRESHOLD, Math.min(silenceThresh, noiseFloor + NOISE_MARGIN));
-
-                const nowTs = performance.now();
-                const frameDt = lastFrameTs ? Math.min(200, nowTs - lastFrameTs) : 16;
-                lastFrameTs = nowTs;
-
-                if (smoothed > effectiveThresh) {
-                    vadSpeechFrames++;
-                    speechFramesCount++;
-                    if (speechFramesCount >= SPEECH_ARM_FRAMES) hasSpoken = true;
-                    silenceAccumMs = 0;
-                    if (silenceStartTime !== null) {
-                        silenceStartTime = null;
-                        setStatus('', 'REC');
-                    }
-                } else {
-                    vadSilenceFrames++;
-                    speechFramesCount = 0;
-                    if (!hasSpoken && Date.now() - recordStartTime > 8000 && !vadDeadMicLogged) {
-                        vadDeadMicLogged = true;
-                        log(`[render] VAD watchdog: no speech armed after 8s (smoothed=${smoothed.toFixed(1)}, thresh=${silenceThresh}, ctx=${audioCtx ? audioCtx.state : 'none'})`);
-                    }
-                    if (hasSpoken && Date.now() - recordStartTime >= 2000) {
-                        if (silenceStartTime === null) silenceStartTime = Date.now();
-                        silenceAccumMs += frameDt;
-                        const maxSec = currentSttConfig.autoStopSeconds || 3.5;
-                        if (silenceAccumMs >= maxSec * 1000) {
-                            silenceStartTime = null;
-                            hasSpoken = false;
-                            stopRecording();
-                            return;
-                        } else if (silenceAccumMs > 300) {
-                            const remaining = Math.max(0.1, maxSec - silenceAccumMs / 1000).toFixed(1);
-                            setStatus('busy', `PAUSE (${remaining}s)`);
-                        }
-                    }
-                }
+                if (watchdog) watchdog.feed({
+                    volume: smoothed,
+                    threshold: silenceThresh,
+                    autoStop: true,
+                    autoStopSeconds: currentSttConfig.autoStopSeconds || 3.5,
+                    elapsedMs: Date.now() - recordStartTime,
+                    now: performance.now()
+                });
             } catch (vadErr) {
                 vadErrors++;
                 if (vadErrors <= 3) log(`[render] VAD exception: ${String(vadErr && vadErr.stack ? vadErr.stack : vadErr).slice(0, 300)}`);
@@ -205,6 +163,8 @@ window.VTC = window.VTC || {};
     }
 
     async function startRecording() {
+        // Live dictation owns the whole session when it is enabled (src/renderer/live.js).
+        if (window.VTC?.live?.handlesStart()) return window.VTC.live.startRecording();
         if (isRecording || isStartingRecording || (micBtn && micBtn.classList.contains('transcribing'))) return;
         isStartingRecording = true;
         const sessionId = ++recordingSessionId;
@@ -222,14 +182,14 @@ window.VTC = window.VTC || {};
             if (window.VTC?.settings && sttConfig) window.VTC.settings.currentSttConfig = sttConfig;
             log(`[render] record start | autoStop=${!!sttConfig?.autoStopEnabled} (${sttConfig?.autoStopSeconds}s) | threshold=${sttConfig?.silenceThreshold} | engine=${sttConfig?.sttEngine}`);
             
-            hasSpoken = false;
-            silenceStartTime = null;
-            noiseFloor = null;
-            silenceAccumMs = 0;
-            lastFrameTs = 0;
-            vadDeadMicLogged = false;
+            watchdog = window.VTC?.silenceWatchdog?.createSilenceWatchdog?.({
+                onAutoStop: stopRecording,
+                onPause: (remaining) => setStatus('busy', `PAUSE (${remaining.toFixed(1)}s)`),
+                onSpeechResumed: () => setStatus('', 'REC'),
+                onDeadMic: (volume, threshold) => log(`[render] VAD watchdog: no speech armed after 8s (smoothed=${volume.toFixed(1)}, thresh=${threshold}, ctx=${audioCtx ? audioCtx.state : 'none'})`)
+            }) || null;
             vadMin = 0; vadMax = 0; vadSum = 0; vadCount = 0;
-            vadBlockEntries = 0; vadSpeechFrames = 0; vadSilenceFrames = 0; vadErrors = 0;
+            vadBlockEntries = 0; vadErrors = 0;
 
             if (sttConfig?.sttEngine === 'gemini') {
                 const status = await window.api?.getApiKeyStatus();
@@ -462,9 +422,13 @@ window.VTC = window.VTC || {};
     }
 
     function stopRecordingCore(cancel) {
+        if (window.VTC?.live?.isActive) {
+            return cancel ? window.VTC.live.cancelRecording() : window.VTC.live.stopRecording();
+        }
         if (!isRecording) return;
         cancelPending = cancel;
-        const wasArmed = hasSpoken;
+        const wasArmed = !!watchdog?.hasSpoken;
+        const floor = watchdog ? watchdog.noiseFloor : null;
         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
             mediaRecorder.stop();
         }
@@ -474,19 +438,13 @@ window.VTC = window.VTC || {};
         refreshRetranscribeBtn();
         document.body.classList.remove('is-recording');
         if (window.VTC?.vad) window.VTC.vad.smoothedSpeechVolume = 0;
-        speechFramesCount = 0;
-        silenceStartTime = null;
-        hasSpoken = false;
-        noiseFloor = null;
-        silenceAccumMs = 0;
-        lastFrameTs = 0;
-        vadDeadMicLogged = false;
+        watchdog = null;
 
         const currentSttConfig = window.VTC?.settings?.currentSttConfig;
         if (vadCount > 0 && !cancel) {
             const avg = (vadSum / vadCount).toFixed(1);
             const eff = currentSttConfig && typeof currentSttConfig.silenceThreshold === 'number'
-                ? Math.max(6, Math.min(currentSttConfig.silenceThreshold, (noiseFloor === null ? 0 : noiseFloor) + 8))
+                ? Math.max(6, Math.min(currentSttConfig.silenceThreshold, (floor === null ? 0 : floor) + 8))
                 : '?';
             log(`[render] VAD summary | ${((Date.now() - recordStartTime) / 1000).toFixed(1)}s | smoothed min=${vadMin.toFixed(1)} max=${vadMax.toFixed(1)} avg=${avg} | effThresh≈${typeof eff === 'number' ? eff.toFixed(1) : eff} | armed=${wasArmed} | autoStopCfg=${!!(currentSttConfig && currentSttConfig.autoStopEnabled)} | ctx=${audioCtx ? audioCtx.state : 'closed'}`);
         }
@@ -629,9 +587,9 @@ window.VTC = window.VTC || {};
         refreshRetranscribeBtn,
         processVadFrame,
         log,
-        get isRecording() { return isRecording; },
+        get isRecording() { return isRecording || window.VTC?.live?.isActive === true; },
         get isStartingRecording() { return isStartingRecording; },
-        get analyser() { return analyser; },
+        get analyser() { return analyser || window.VTC?.live?.analyser || null; },
         get lastAudio() { return lastAudio; }
     };
 })();

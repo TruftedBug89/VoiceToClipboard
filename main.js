@@ -36,6 +36,7 @@ const { createTray, updateTrayMenu } = require('./src/main/tray');
 const { initHotkeys, stopHotkeys } = require('./src/main/hotkeys');
 const { cleanupJunk } = require('./src/main/hygiene');
 const { registerIpcHandlers } = require('./src/main/ipc');
+const { startLiveDictation } = require('./src/main/live-ipc');
 
 // Use Chromium hardware compositing with its built-in software fallback.
 // The widget/settings are frameless and never show a menu bar, so drop the
@@ -60,18 +61,19 @@ if (!gotTheLock) {
  });
  });
 
- const sttService = new SttService({
- modelsDir,
- copyText: text => deliverTranscriptionOutput(text),
- geminiTranscriber: createGeminiTranscriber({
- onFallback: (model) => {
- if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
- windows.mainWindow.webContents.send('gemini-fallback', model);
- }
- },
- onDeliver: (text) => deliverTranscriptionOutput(text)
- })
- });
+  const notifyGeminiFallback = (model) => {
+  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
+  windows.mainWindow.webContents.send('gemini-fallback', model);
+  }
+  };
+  const sttService = new SttService({
+  modelsDir,
+  copyText: text => deliverTranscriptionOutput(text),
+  geminiTranscriber: createGeminiTranscriber({
+  onFallback: notifyGeminiFallback,
+  onDeliver: (text) => deliverTranscriptionOutput(text)
+  })
+  });
 
  // Single factory for tray callbacks: updateTrayMenu rebuilds the menu on
  // every toggle and createTray needs the same wiring, so share one source
@@ -82,12 +84,17 @@ if (!gotTheLock) {
  },
  onResetPosition: () => resetWidgetPosition(),
  onShowSettings: () => showSettingsWindow(),
- onAlwaysOnTopChange: (checked) => {
- saveConfig({ alwaysOnTop: checked });
- if (windows.mainWindow && !windows.mainWindow.isDestroyed()) windows.mainWindow.setAlwaysOnTop(checked);
- updateTray();
- broadcastSettingsChanged(sttService, updateTray);
- },
+  onAlwaysOnTopChange: (checked) => {
+  saveConfig({ alwaysOnTop: checked });
+  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) windows.mainWindow.setAlwaysOnTop(checked);
+  updateTray();
+  broadcastSettingsChanged(sttService, updateTray);
+  },
+  onLiveDictationChange: (checked) => {
+  saveConfig({ liveDictation: checked });
+  updateTray();
+  broadcastSettingsChanged(sttService, updateTray);
+  },
  onQuit: () => app.quit(),
  onToggleWindow: () => {
  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
@@ -99,7 +106,13 @@ if (!gotTheLock) {
 
  const updateTray = () => updateTrayMenu(makeTrayCallbacks());
 
- registerIpcHandlers({ sttService, updateTray });
+  registerIpcHandlers({ sttService, updateTray });
+  // Live dictation delivers each phrase itself, so its cloud transcriber never routes output.
+  const liveDictation = startLiveDictation({
+  sttService,
+  geminiTranscriber: createGeminiTranscriber({ onFallback: notifyGeminiFallback, onDeliver: () => ({}) }),
+  updateTray
+  });
 
  app.whenReady().then(async () => {
  if (startupProbe) {
@@ -174,8 +187,9 @@ if (!gotTheLock) {
  flushConfigImmediately();
  stopForegroundPolling();
  stopWidgetHoverPoll();
- stopHotkeys();
- sttService.cancelAllDownloads();
+    stopHotkeys();
+    sttService.cancelAllDownloads();
+    liveDictation.abortAll();
  const shutdownWatchdog = setTimeout(() => {
  logger.error('[main] graceful shutdown stalled for 1500ms - forcing exit (config already flushed)');
  app.exit(0);

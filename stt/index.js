@@ -245,10 +245,11 @@ class SttService {
  sampleRate: request.sampleRate || 16000,
  ecoMode: request.ecoMode,
  uiLanguage: request.uiLanguage
- });
- if (!text) return { success: false, code: 'NO_SPEECH', error: 'No speech detected.' };
- this.copyText(text);
- return { success: true, text };
+      });
+      if (!text) return { success: false, code: 'NO_SPEECH', error: 'No speech detected.' };
+      // Live dictation delivers each phrase itself and opts out of the default routing.
+      if (request.deliver !== false) this.copyText(text);
+      return { success: true, text };
  } catch (error) {
  const normalized = normalizeError(error);
  return { success: false, code: normalized.code, error: normalized.message };

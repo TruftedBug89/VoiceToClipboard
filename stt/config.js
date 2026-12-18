@@ -129,9 +129,11 @@ function migrateConfig(input = {}) {
  saveRecordings: typeof config.saveRecordings === 'boolean' ? config.saveRecordings : false,
  outputMode: resolveOutputMode(config),
  autotypeMethod: resolveAutotypeMethod(config),
- pressEnter: typeof config.pressEnter === 'boolean' ? config.pressEnter : false,
- alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,
- micDeviceId: typeof config.micDeviceId === 'string' ? config.micDeviceId : '',
+    pressEnter: typeof config.pressEnter === 'boolean' ? config.pressEnter : false,
+    alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,
+    // Live dictation (typing each phrase while you speak) is on unless turned off.
+    liveDictation: config.liveDictation !== false,
+    micDeviceId: typeof config.micDeviceId === 'string' ? config.micDeviceId : '',
  micDeviceLabel: typeof config.micDeviceLabel === 'string' ? config.micDeviceLabel : '',
  historyEnabled: typeof config.historyEnabled === 'boolean' ? config.historyEnabled : false,
  historyLimit: clampHistoryLimit(config.historyLimit)

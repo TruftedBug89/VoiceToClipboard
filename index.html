@@ -306,6 +306,19 @@
 </section>
 <section id="panel-output" hidden>
 <div class="settings-section">
+<h2 class="settings-section-title" data-i18n="live.title">Live dictation</h2>
+<div class="input-group">
+<div class="switch-row">
+<label class="switch-label" data-i18n="live.label" for="live-dictation-checkbox">Type as you speak</label>
+<label class="toggle-switch">
+<input checked="" id="live-dictation-checkbox" type="checkbox"/>
+<span class="slider"></span>
+</label>
+</div>
+<div class="setting-subnote" data-i18n="live.note">Writes each phrase into the text field you are using while you speak. If the field loses focus, the text waits and is delivered when you stop. Turn off to transcribe only after you finish.</div>
+</div>
+</div>
+<div class="settings-section">
 <h2 class="settings-section-title" data-i18n="settings.spacePaste">When Finished: Output Action</h2>
 <div class="input-group">
 <div class="output-picker" role="radiogroup" aria-labelledby="output-label">
@@ -453,12 +466,16 @@
 <script src="src/renderer/i18n.js"></script>
 <script src="src/renderer/audio.js"></script>
 <script src="src/renderer/vad.js"></script>
+<script src="src/renderer/silence-watchdog.js"></script>
+<script src="src/renderer/live-downsampler.js"></script>
 <script src="src/renderer/visualizer.js"></script>
 <script src="src/renderer/interaction.js"></script>
 <script src="src/renderer/settings-panels.js"></script>
 <script src="src/renderer/model-picker.js"></script>
 <script src="src/renderer/settings-ui.js"></script>
 <script src="src/renderer/recording.js"></script>
+<script src="src/renderer/live.js"></script>
+<script src="src/renderer/live-setting.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>

@@ -303,5 +303,13 @@
  "model.rumble-2-flash.name": "Rumble-2-Flash",
  "models.tier.x-asr": "X-ASR",
  "model.x-asr-zh-en.name": "X-ASR",
- "picker.installed": "已安装"
+ "picker.installed": "已安装",
+ "status.LIVE": "实时",
+ "status.LIVE_CLICK_FIELD": "点击文本输入框",
+ "status.LIVE_NO_FIELD": "没有输入框",
+ "status.LIVE_PAUSED": "结束时写入",
+ "live.title": "实时听写",
+ "live.label": "边说边写",
+ "live.note": "使用当前的语音引擎，边说边把每句话写入你正在使用的文本框。如果文本框失去焦点，文字会先等待，停止时再交付。关闭后只在说完后统一转写。",
+ "tray.liveDictation": "实时听写（边说边写）"
 }

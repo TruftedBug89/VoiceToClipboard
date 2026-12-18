@@ -41,6 +41,10 @@ flowchart LR
 | [`src/main/delivery.js`](../src/main/delivery.js) | Output router: clipboard copy, Space-to-paste bubble, toast notification, and autotype/paste injection with Enter simulation. |
 | [`src/main/hygiene.js`](../src/main/hygiene.js) | Startup cleanup for stale model caches, orphaned archives, Electron caches >200MB, and logs >5MB / 7 days. |
 | [`src/main/ipc.js`](../src/main/ipc.js) | Typed IPC handler registration connecting renderer calls to backend services. |
+| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: ordered phrase transcription, focus-gated typing, held-text buffering, and final-pass recovery for unconfirmed audio. |
+| [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`) and widget-only sender validation. |
+| [`src/main/live-target.js`](../src/main/live-target.js) | Focus-locked typing target captured at session start, with password-field blocking via Win32 `GUITHREADINFO`. |
+| [`stt/live-segmenter.js`](../stt/live-segmenter.js) | Pure 16 kHz PCM phrase segmenter with pre-roll, trailing pad, low-energy max-length splits, and quiet-speech sweep. |
 | [`src/main/env-refresh.js`](../src/main/env-refresh.js) | Re-reads `GEMINI_API_KEY` from the live Windows registry (HKCU/HKLM) and refreshes `process.env` without exposing key material. |
 
 ### Renderer Process (`src/renderer/`)
@@ -55,6 +59,10 @@ flowchart LR
 | [`src/renderer/model-picker.js`](../src/renderer/model-picker.js) | Searchable offline model dialog, language filters and speech hint selector. |
 | [`src/renderer/settings-ui.js`](../src/renderer/settings-ui.js) | Model selection, download progress with ETA, sliders, theme swatches, and history UI. |
 | [`src/renderer/recording.js`](../src/renderer/recording.js) | Recording state machine (start, stop, cancel), VAD silence watchdog, transcription dispatch, and Transcribe Again retry. |
+| [`src/renderer/live.js`](../src/renderer/live.js) | Continuous mic capture for live dictation, streaming downsampled 16 kHz blocks to the main process without dropping audio. |
+| [`src/renderer/live-downsampler.js`](../src/renderer/live-downsampler.js) | Pure streaming Float32 downsampler from mic sample rate to 16 kHz with carry state and averaging low-pass. |
+| [`src/renderer/live-setting.js`](../src/renderer/live-setting.js) | Settings toggle for live dictation backed by `set-live-dictation` and synced with the tray menu. |
+| [`src/renderer/silence-watchdog.js`](../src/renderer/silence-watchdog.js) | Shared speech-arming and silence auto-stop state machine used by both classic and live recording. |
 
 ---
 
@@ -77,6 +85,10 @@ flowchart LR
 | `remove-api-key` | Invoke | none | Settings only. Removes saved entries and resumes environment lookup. |
 | `prepare-local-recording` | Send | Boolean | Widget only. True queues a verified model load during recording. False releases the model after cancellation. |
 | `transcribe-audio` | Invoke | `{ engine, modelKey, pcm, arrayBuffer, mimeType, uiLanguage }` | Returns `{ success: true, text, model, typed }` or error. |
+| `live-begin` | Invoke | `{ engine?, uiLanguage? }` | Widget only. Captures focus target, prepares model if local, starts a live session, returns `{ ok, sessionId, target }` or error code. |
+| `live-audio` | Send | `(sessionId, ArrayBuffer, level)` | Widget only. Streams bounded 16 kHz Float32 PCM blocks with smoothed volume level into the active live session. |
+| `live-end` | Invoke | `(sessionId, cancel?)` | Widget only. Flushes remaining audio, runs final recovery pass if needed, delivers held text, saves history/recording, returns session summary. |
+| `set-live-dictation` | Invoke | `enabled: boolean` | Widget or Settings. Persists `liveDictation` (default `true`) and broadcasts updated settings plus tray state. |
 | `get-hotkey` | Invoke | none | Returns formatted hotkey string. |
 | `start-recording-hotkey` | Invoke | none | Begins global key/mouse recording; resolves with new hotkey. |
 | `history-list` | Invoke | `query?: string` | Returns filtered history items array. |
@@ -107,4 +119,5 @@ flowchart LR
 | `download-progress` | `{ modelKey, percent, … }` | Live model download progress. |
 | `gemini-fallback` | `{ model, keyIndex }` | Gemini failover: the active model/key index after a fallback. |
 | `widget-hover` | `{ inside, near, x, y }` | Cursor position relative to the widget window (click-through poll). |
+| `live-update` | `{ sessionId, kind, ... }` | Live dictation progress (`typed`, `held`, `degraded`, `ended`). |
 | `bubble-set-text` | `{ text, key, keyLabel, title, style }` | Bubble window: clipped transcript + theme + paste key. |

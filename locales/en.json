@@ -303,5 +303,13 @@
  "model.rumble-2-flash.name": "Rumble-2-Flash",
  "models.tier.x-asr": "X-ASR",
  "model.x-asr-zh-en.name": "X-ASR",
- "picker.installed": "Installed"
+  "picker.installed": "Installed",
+  "status.LIVE": "LIVE",
+  "status.LIVE_CLICK_FIELD": "CLICK YOUR TEXT FIELD",
+  "status.LIVE_NO_FIELD": "NO TEXT FIELD",
+  "status.LIVE_PAUSED": "WILL WRITE AT THE END",
+  "live.title": "Live dictation",
+  "live.label": "Type as you speak",
+  "live.note": "Writes each phrase into the text field you are using while you speak, with your current speech engine. If the field loses focus, the text waits and is delivered when you stop. Turn off to transcribe only after you finish.",
+  "tray.liveDictation": "Live dictation (type as you speak)"
 }

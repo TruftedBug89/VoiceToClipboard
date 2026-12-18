@@ -57,6 +57,11 @@ async function check() {
         web.send('settings-changed', config);
         return { success: true };
     });
+    ipcMain.handle('set-live-dictation', (_, enabled) => {
+        config.liveDictation = enabled;
+        web.send('settings-changed', config);
+        return { success: true };
+    });
     await window.loadFile(path.join(source, 'index.html'), { query: { settings: '1' } });
     await delay(450);
     assert.equal(await run("document.querySelector('#local-tier-select').value"), 'mini');
@@ -128,6 +133,12 @@ async function check() {
 
     window.setSize(800, 690);
     await click('[aria-controls=panel-output]');
+    // Live dictation is on by default and its switch saves on its own channel.
+    assert.equal(await run("document.querySelector('#live-dictation-checkbox').checked"), true);
+    await click('#live-dictation-checkbox');
+    await delay(200);
+    assert.equal(config.liveDictation, false);
+    assert.equal(await run("document.querySelector('#live-dictation-checkbox').checked"), false);
     for (const mode of ['autotype', 'toast', 'bubble', 'clipboard']) {
         await click('input[name=output-mode][value=' + mode + ']');
         await delay(330);

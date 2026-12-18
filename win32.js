@@ -8,6 +8,8 @@ const VK_RETURN = 0x0D;
 const KEYEVENTF_KEYUP = 0x0002;
 const KEYEVENTF_UNICODE = 0x0004;
 const INPUT_KEYBOARD = 1;
+const GWL_STYLE = -16;
+const ES_PASSWORD = 0x0020;
 
 let api = null;
 try {
@@ -28,23 +30,41 @@ try {
  ki: 'KEYBDINPUT',
  dummy: 'uint64'
  });
- } else {
- koffi.struct('INPUT', {
- type: 'uint32',
- ki: 'KEYBDINPUT',
- dummy: 'uint64'
- });
- }
+  } else {
+  koffi.struct('INPUT', {
+  type: 'uint32',
+  ki: 'KEYBDINPUT',
+  dummy: 'uint64'
+  });
+  }
+  // Focused-control lookup for live dictation, which types into the field that had focus.
+  koffi.struct('GUITHREADINFO', {
+  cbSize: 'uint32',
+  flags: 'uint32',
+  hwndActive: 'void*',
+  hwndFocus: 'void*',
+  hwndCapture: 'void*',
+  hwndMenuOwner: 'void*',
+  hwndMoveSize: 'void*',
+  hwndCaret: 'void*',
+  rcCaret: 'RECT'
+  });
 
- api = {
+  api = {
  getForegroundWindow: user32.func('void* GetForegroundWindow(void)'),
  getWindowRect: user32.func('bool GetWindowRect(void* hwnd, _Out_ RECT *rect)'),
  getCursorPos: user32.func('bool GetCursorPos(_Out_ POINT *pt)'),
  setForegroundWindow: user32.func('bool SetForegroundWindow(void* hwnd)'),
  isWindow: user32.func('bool IsWindow(void* hwnd)'),
- keybdEvent: user32.func('void keybd_event(uchar bVk, uchar bScan, uint dwFlags, void* dwExtraInfo)'),
- sendInput: user32.func('uint SendInput(uint cInputs, INPUT *pInputs, int cbSize)')
- };
+  keybdEvent: user32.func('void keybd_event(uchar bVk, uchar bScan, uint dwFlags, void* dwExtraInfo)'),
+  sendInput: user32.func('uint SendInput(uint cInputs, INPUT *pInputs, int cbSize)'),
+  getWindowThreadProcessId: user32.func('uint32 GetWindowThreadProcessId(void* hwnd, void*)'),
+  getGuiThreadInfo: user32.func('bool GetGUIThreadInfo(uint32 idThread, _Inout_ GUITHREADINFO *info)'),
+  getClassName: user32.func('int GetClassNameW(void* hwnd, ushort *name, int max)'),
+  getWindowStyle: user32.func(process.arch === 'x64'
+  ? 'intptr GetWindowLongPtrW(void* hwnd, int index)'
+  : 'int32 GetWindowLongW(void* hwnd, int index)')
+  };
 } catch (err) {
  console.warn('[win32] helpers unavailable:', err && err.message ? err.message : err);
 }
@@ -128,6 +148,46 @@ function getWindowRectSafe(hwnd) {
  return null;
 }
 
+/**
+ * Stable identity of a window handle. Koffi returns a fresh pointer object per call, so two
+ * handles must be compared by address, never with ===.
+ * @param {object|null} hwnd
+ * @returns {bigint}
+ */
+function windowAddress(hwnd) {
+  try {
+  return hwnd ? BigInt(koffi.address(hwnd)) : 0n;
+  } catch (e) {
+  return 0n;
+  }
+}
+
+/**
+ * Describes the control that has keyboard focus inside a window.
+ * @param {object|null} hwnd Top-level window to inspect.
+ * @returns {{focusHwnd: object|null, password: boolean}|null} Null when the window is gone.
+ */
+function getFocusInfo(hwnd) {
+  if (!api || !hwnd) return null;
+  try {
+  const threadId = api.getWindowThreadProcessId(hwnd, null);
+  if (!threadId) return null;
+  const info = { cbSize: koffi.sizeof('GUITHREADINFO') };
+  if (!api.getGuiThreadInfo(threadId, info)) return null;
+  const focusHwnd = info.hwndFocus || null;
+  if (!focusHwnd) return { focusHwnd: null, password: false };
+  const name = Buffer.alloc(256);
+  const length = api.getClassName(focusHwnd, name, 128);
+  const className = length > 0 ? name.toString('utf16le', 0, length * 2) : '';
+  // Classic Edit controls expose password masking in their style. Browsers and modern
+  // toolkits draw their own fields, which cannot be classified from the outside.
+  const password = className === 'Edit' && (Number(api.getWindowStyle(focusHwnd, GWL_STYLE)) & ES_PASSWORD) !== 0;
+  return { focusHwnd, password };
+  } catch (err) {
+  return null;
+  }
+}
+
 function getCursorPosSafe() {
  try {
  const pt = {};
@@ -147,7 +207,9 @@ module.exports = {
  isWindow: (hwnd) => {
  try { return api ? !!api.isWindow(hwnd) : false; } catch (e) { return false; }
  },
- sendCtrlV,
- sendEnter,
- typeUnicodeText,
+  sendCtrlV,
+  sendEnter,
+  typeUnicodeText,
+  windowAddress,
+  getFocusInfo
 };
