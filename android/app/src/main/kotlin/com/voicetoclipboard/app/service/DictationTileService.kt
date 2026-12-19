@@ -1,6 +1,7 @@
 package com.voicetoclipboard.app.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -51,6 +52,7 @@ class DictationTileService : TileService() {
             )
         } else {
             @Suppress("DEPRECATION")
+            @SuppressLint("StartActivityAndCollapseDeprecated")
             startActivityAndCollapse(openApp)
         }
     }
