@@ -93,15 +93,15 @@ jobs:
 
       - name: Run pure JVM unit tests
         working-directory: android
-        run: gradle --no-daemon :core:domain:test :core:network:test :core:speech:test
+        run: gradle --no-daemon --stacktrace :core:domain:test :core:network:test :core:speech:test
 
       - name: Run Android Lint
         working-directory: android
-        run: gradle --no-daemon :app:lintDebug
+        run: gradle --no-daemon --stacktrace :app:lintDebug
 
       - name: Build Debug and Release APKs
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
+        run: gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease
 
       - name: Collect APKs and generate SHA256SUMS.txt
         run: |
