@@ -97,10 +97,9 @@ window.VTC = window.VTC || {};
  }
 
  const hitEl = document.elementFromPoint(mouseX, mouseY);
- const overInteractiveEl = !!(hitEl && (hitEl.closest('#mic-button') || hitEl.closest('.icon-btn') || hitEl.closest('#retry-btn')));
- // Recording disables click-through across the widget so its live
- // controls remain reachable even when the pointer leaves the mic.
- const interactive = overInteractiveEl || isSettingsOpen || !!isRecording;
+ const overInteractiveEl = !!(hitEl && (hitEl.closest('#mic-button') || hitEl.closest('.icon-btn') || hitEl.closest('#retry-btn') || hitEl.closest('#top-bar') || (isRecording && hitEl.closest('#mic-container'))));
+ // Keep the transparent outer wings click-through while recording so users can click their text field nearby.
+ const interactive = overInteractiveEl || isSettingsOpen;
 
  document.body.classList.toggle('is-hovering', interactive);
 

@@ -67,21 +67,23 @@ function createMainWindow({ show = true } = {}) {
     let windowX = config.windowX;
     let windowY = config.windowY;
     const displays = screen.getAllDisplays();
+    const WIDGET_W = 340;
+    const WIDGET_H = 216;
     const isValid = typeof windowX === 'number' && typeof windowY === 'number' && displays.some(d => {
         const wa = d.workArea;
-        return (windowX + 232 > wa.x + 20 && windowX < wa.x + wa.width - 20 &&
-                windowY + 200 > wa.y + 20 && windowY < wa.y + wa.height - 20);
+        return (windowX + WIDGET_W > wa.x + 20 && windowX < wa.x + wa.width - 20 &&
+                windowY + WIDGET_H > wa.y + 20 && windowY < wa.y + wa.height - 20);
     });
     if (!isValid) {
         const primaryArea = screen.getPrimaryDisplay().workArea;
-        windowX = Math.round(primaryArea.x + (primaryArea.width - 232) / 2);
-        windowY = Math.round(primaryArea.y + (primaryArea.height - 200) / 2);
+        windowX = Math.round(primaryArea.x + (primaryArea.width - WIDGET_W) / 2);
+        windowY = Math.round(primaryArea.y + (primaryArea.height - WIDGET_H) / 2);
     }
 
     mainWindow = new BrowserWindow({
         show,
-        width: 232,
-        height: 200,
+        width: WIDGET_W,
+        height: WIDGET_H,
         x: windowX,
         y: windowY,
         transparent: true,

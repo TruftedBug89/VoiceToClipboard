@@ -219,7 +219,8 @@ function createLiveSegmenter({
         get totalSamples() { return total; },
         get durationMs() { return total * 1000 / sampleRate; },
         get capped() { return capped; },
-        get hasOpenPhrase() { return !!phrase; }
+        get hasOpenPhrase() { return !!phrase; },
+        get openPhraseStart() { return phrase ? phrase.start : null; }
     };
 }
 

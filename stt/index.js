@@ -201,12 +201,15 @@ class SttService {
  return operation;
  }
 
- async transcribeLocal({ modelKey, pcm, sampleRate, ecoMode, uiLanguage }) {
+ async transcribeLocal({ modelKey, pcm, sampleRate, ecoMode, uiLanguage, skipVerify = false }) {
  this.cancelIdleUnload();
  this.cancelPendingUnload();
  const model = getModel(modelKey);
  if (!model.verified) throw new Error(model.unavailableReason || 'This model is not available.');
+ // Live rolling previews skip redundant disk stats only after live-begin already verified this model.
+ if (!skipVerify || this._sherpa?.loaded?.modelKey !== modelKey) {
  if (!(await this.cache.verifyInstalled(modelKey))) throw new Error('Model weights are not downloaded or failed integrity verification.');
+ }
  const adapter = this.sherpa;
  try {
  return await adapter.transcribe(modelKey, pcm, sampleRate, { uiLanguage });
@@ -244,7 +247,8 @@ class SttService {
  pcm,
  sampleRate: request.sampleRate || 16000,
  ecoMode: request.ecoMode,
- uiLanguage: request.uiLanguage
+ uiLanguage: request.uiLanguage,
+ skipVerify: request.skipVerify === true
       });
       if (!text) return { success: false, code: 'NO_SPEECH', error: 'No speech detected.' };
       // Live dictation delivers each phrase itself and opts out of the default routing.

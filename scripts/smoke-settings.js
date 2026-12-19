@@ -177,7 +177,7 @@ app.whenReady().then(check).then(() => app.exit(0)).catch(error => {
 // Count canvas paints, since rAF alone misses a throttled draw loop.
 async function measureWidget() {
     const widget = new BrowserWindow({
-        width: 232, height: 200, frame: false, transparent: true, show: false,
+        width: 340, height: 216, frame: false, transparent: true, show: false,
         focusable: false, alwaysOnTop: true, skipTaskbar: true,
         webPreferences: {
             preload: path.join(source, 'preload.js'), sandbox: false,

@@ -1,20 +1,23 @@
 // src/renderer/live.js
-// Live dictation in the widget: the microphone is captured without pauses and streamed to the
-// main process, which transcribes each phrase and types it into the focused text field.
-// Audio is never cut: every block is queued until the main process has a session to receive it.
+// Live dictation in the widget: microphone audio is captured off the main thread via AudioWorklet
+// (with ScriptProcessorNode fallback) and streamed to the main process, which runs rolling
+// LocalAgreement previews and types stabilized words into the focused text field.
 
 window.VTC = window.VTC || {};
 
 (function () {
-    const BLOCK_FRAMES = 4096;
+    const WORKLET_CHUNK_FRAMES = 1280; // ~27 ms at 48 kHz
+    const FALLBACK_BLOCK_FRAMES = 2048; // ~43 ms at 48 kHz
     const TARGET_RATE = 16000;
     const VAD_INTERVAL_MS = 40;
-    const TAIL_CHARS = 26;
+    const MAX_CAPTION_CHARS = 78;
+    const FLUSH_WAIT_MS = 35;
 
     const micBtn = document.getElementById('mic-button');
     const micContainer = document.getElementById('mic-container');
     const statusBadge = document.getElementById('status-badge');
     const statusText = document.getElementById('status-text');
+    const statusDraft = document.getElementById('status-draft');
 
     // The active capture, a session that is starting, and a session waiting for its final pass.
     let session = null;
@@ -29,11 +32,23 @@ window.VTC = window.VTC || {};
 
     // Dictated words must reach the badge verbatim, so this bypasses the status translator.
     function showBadge(mode, text) {
+        if (statusDraft) statusDraft.textContent = '';
         if (statusText && statusText.textContent !== text) statusText.textContent = text;
+        if (!statusBadge) return;
+        statusBadge.classList.remove('busy', 'done', 'dim', 'err', 'caption');
+        if (mode) statusBadge.classList.add(mode);
+        statusBadge.classList.add('visible');
+    }
+
+    function showCaption(mode, committed, draft) {
+        const parts = formatCaptionParts(committed, draft, MAX_CAPTION_CHARS);
+        if (!parts.committed && !parts.draft) return;
+        if (statusText && statusText.textContent !== parts.committed) statusText.textContent = parts.committed;
+        if (statusDraft && statusDraft.textContent !== parts.draft) statusDraft.textContent = parts.draft;
         if (!statusBadge) return;
         statusBadge.classList.remove('busy', 'done', 'dim', 'err');
         if (mode) statusBadge.classList.add(mode);
-        statusBadge.classList.add('visible');
+        statusBadge.classList.add('caption', 'visible');
     }
 
     function scheduleHide(delay) {
@@ -43,12 +58,29 @@ window.VTC = window.VTC || {};
         }, delay);
     }
 
-    function tail(text) {
+    // Trims from the left on a word boundary so the newest words always fit cleanly inside the pill.
+    function wordTail(text, maxChars) {
         const clean = String(text || '').replace(/\s+/g, ' ').trim();
-        if (clean.length <= TAIL_CHARS) return clean;
-        const cut = clean.slice(-TAIL_CHARS);
-        const space = cut.indexOf(' ');
-        return '…' + cut.slice(space === -1 ? 0 : space + 1);
+        if (clean.length <= maxChars) return clean;
+        const raw = clean.slice(-maxChars);
+        // Only drop a partial leading word if plenty of readable words remain after the space.
+        const firstSpace = raw.indexOf(' ');
+        const trimmed = (firstSpace !== -1 && raw.length - firstSpace - 1 >= Math.min(12, maxChars * 0.45))
+            ? raw.slice(firstSpace + 1)
+            : raw;
+        return '…' + trimmed;
+    }
+
+    function formatCaptionParts(committed, draft, maxChars = MAX_CAPTION_CHARS) {
+        const c = String(committed || '').replace(/\s+/g, ' ').trim();
+        const d = String(draft || '').replace(/\s+/g, ' ').trim();
+        if (!c && !d) return { committed: '', draft: '' };
+        const total = c.length + (c && d ? 1 : 0) + d.length;
+        if (total <= maxChars) return { committed: c, draft: d };
+        if (d.length >= maxChars) return { committed: '', draft: wordTail(d, maxChars) };
+        const budget = maxChars - d.length - (d ? 1 : 0);
+        if (budget < 8) return { committed: '', draft: d };
+        return { committed: wordTail(c, budget), draft: d };
     }
 
     function waitingLabel() {
@@ -65,22 +97,25 @@ window.VTC = window.VTC || {};
         else window.VTC?.visualizer?.stopVisualizer();
     }
 
-    function openCapture(stream) {
+    function pushRawBlock(capture, input) {
+        if (session !== capture || !input || !input.length) return;
+        const downsampled = capture.downsample.push(input);
+        if (!downsampled.length) return;
+        capture.pending.push(downsampled);
+        sendPending(capture);
+    }
+
+    async function openCapture(stream) {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
         const source = ctx.createMediaStreamSource(stream);
         source.connect(analyser);
-        // The processor only runs while connected to the output. It writes zeros through a
-        // silent gain node, so the microphone can never be played back.
-        const processor = ctx.createScriptProcessor(BLOCK_FRAMES, 1, 1);
         const silence = ctx.createGain();
         silence.gain.value = 0;
-        source.connect(processor);
-        processor.connect(silence);
-        silence.connect(ctx.destination);
+
         const capture = {
-            stream, ctx, source, processor, analyser, silence,
+            stream, ctx, source, analyser, silence, node: null, workletNode: null, flushResolve: null,
             downsample: window.VTC.liveDownsampler.createDownsampler(ctx.sampleRate, TARGET_RATE),
             watchdog: window.VTC.silenceWatchdog.createSilenceWatchdog({
                 onAutoStop: () => stopRecording(),
@@ -88,21 +123,76 @@ window.VTC = window.VTC || {};
             }),
             pending: [], meter: null, level: 0, sessionId: 0, target: 'none', startedAt: Date.now()
         };
-        processor.onaudioprocess = (event) => {
-            event.outputBuffer.getChannelData(0).fill(0);
-            if (session !== capture) return;
-            capture.pending.push(capture.downsample.push(event.inputBuffer.getChannelData(0)));
-        };
+
+        let usingWorklet = false;
+        if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+            try {
+                await ctx.audioWorklet.addModule('src/renderer/live-worklet.js');
+                const worklet = new AudioWorkletNode(ctx, 'live-capture-processor', {
+                    numberOfInputs: 1,
+                    numberOfOutputs: 1,
+                    channelCount: 1,
+                    processorOptions: { chunkFrames: WORKLET_CHUNK_FRAMES }
+                });
+                worklet.port.onmessage = (event) => {
+                    const msg = event.data;
+                    if (msg?.type === 'chunk' && msg.samples) pushRawBlock(capture, msg.samples);
+                    else if (msg?.type === 'flushed' && capture.flushResolve) {
+                        const done = capture.flushResolve;
+                        capture.flushResolve = null;
+                        done();
+                    }
+                };
+                source.connect(worklet);
+                worklet.connect(silence);
+                silence.connect(ctx.destination);
+                capture.workletNode = worklet;
+                capture.node = worklet;
+                usingWorklet = true;
+            } catch (error) {
+                log(`[render] live AudioWorklet unavailable, using fallback: ${String(error?.message || error).slice(0, 120)}`);
+            }
+        }
+
+        if (!usingWorklet) {
+            const processor = ctx.createScriptProcessor(FALLBACK_BLOCK_FRAMES, 1, 1);
+            processor.onaudioprocess = (event) => {
+                event.outputBuffer.getChannelData(0).fill(0);
+                pushRawBlock(capture, event.inputBuffer.getChannelData(0));
+            };
+            source.connect(processor);
+            processor.connect(silence);
+            silence.connect(ctx.destination);
+            capture.node = processor;
+        }
+
         capture.vadTimer = setInterval(() => sampleVolume(capture), VAD_INTERVAL_MS);
         return capture;
     }
 
     function releaseCapture(capture) {
         clearInterval(capture.vadTimer);
-        capture.processor.onaudioprocess = null;
-        try { capture.processor.disconnect(); capture.silence.disconnect(); capture.source.disconnect(); } catch (e) {}
+        if (capture.workletNode) {
+            capture.workletNode.port.onmessage = null;
+        }
+        if (capture.node && 'onaudioprocess' in capture.node) {
+            capture.node.onaudioprocess = null;
+        }
+        try { capture.node?.disconnect(); capture.silence.disconnect(); capture.source.disconnect(); } catch (e) {}
         try { capture.ctx.close(); } catch (e) {}
         capture.stream.getTracks().forEach((track) => track.stop());
+    }
+
+    async function flushWorkletTail(capture) {
+        if (!capture.workletNode) return;
+        await new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                if (capture.flushResolve) { capture.flushResolve = null; resolve(); }
+            }, FLUSH_WAIT_MS);
+            capture.flushResolve = () => { clearTimeout(timer); resolve(); };
+            try { capture.workletNode.port.postMessage('flush'); }
+            catch { clearTimeout(timer); capture.flushResolve = null; resolve(); }
+        });
     }
 
     // Blocks stay queued until the main process has created the session for them.
@@ -175,7 +265,7 @@ window.VTC = window.VTC || {};
         window.api?.widgetRaise();
         if (config.playFinishSound !== false) window.VTC?.audio?.playBeep(880, 0.08);
         window.VTC.audio.micDeviceId = config.micDeviceId || '';
-        const capture = openCapture(await window.VTC.audio.getMicStream());
+        const capture = await openCapture(await window.VTC.audio.getMicStream());
         session = capture;
         if (capture.ctx.state === 'suspended') {
             try { await capture.ctx.resume(); } catch (error) {}
@@ -202,27 +292,33 @@ window.VTC = window.VTC || {};
         micBtn?.classList.add('pop');
         setTimeout(() => micBtn?.classList.remove('pop'), 520);
         showBadge('', capture.target === 'field' ? label('status.LIVE', 'LIVE') : waitingLabel());
-        log(`[render] live start | engine: ${config.sttEngine} | target: ${capture.target} | rate: ${capture.ctx.sampleRate}`);
+        log(`[render] live start | engine: ${config.sttEngine} | target: ${capture.target} | rate: ${capture.ctx.sampleRate} | worklet: ${!!capture.workletNode}`);
         sendPending(capture);
     }
 
     function stopRecording() {
         if (!session || draining) return;
-        finish(endCapture(), false);
+        stopWithFlush(false);
     }
 
     function cancelRecording() {
         if (!session || draining) return;
-        finish(endCapture(), true);
+        stopWithFlush(true);
+    }
+
+    async function stopWithFlush(cancel) {
+        const capture = session;
+        draining = true;
+        if (!cancel) await flushWorkletTail(capture);
+        finish(endCapture(capture), cancel);
     }
 
     // Flush queued blocks and stop capture first, so the end request is ordered behind every block.
-    function endCapture() {
-        const capture = session;
-        sendPending(capture);
+    function endCapture(capture = session) {
+        if (capture && session === capture) sendPending(capture);
         session = null;
         draining = true;
-        releaseCapture(capture);
+        if (capture) releaseCapture(capture);
         if (window.VTC?.vad) window.VTC.vad.smoothedSpeechVolume = 0;
         clearTimeout(hideTimer);
         setRecordingUi(false);
@@ -232,7 +328,7 @@ window.VTC = window.VTC || {};
     }
 
     async function finish(capture, cancel) {
-        if (!capture.sessionId) {
+        if (!capture?.sessionId) {
             draining = false;
             showResult({ cancelled: true });
             return;
@@ -269,10 +365,18 @@ window.VTC = window.VTC || {};
 
     window.api?.on('live-update', (payload) => {
         if (!session || payload?.sessionId !== session.sessionId) return;
-        if (payload.kind === 'typed') showBadge('done', tail(payload.text) || '✓');
-        else if (payload.kind === 'held') showBadge('busy', waitingLabel());
-        else if (payload.kind === 'degraded') showBadge('err', label('status.LIVE_PAUSED', 'WILL WRITE AT THE END'));
-        else if (payload.kind === 'ended') {
+        const mode = payload.focused === false ? 'busy' : 'done';
+        if (payload.kind === 'preview') {
+            if (payload.text || payload.draft) showCaption(mode, payload.text || '', payload.draft || '');
+        } else if (payload.kind === 'typed') {
+            if (payload.text || payload.draft) showCaption('done', payload.text || '', payload.draft || '');
+            else showBadge('done', '✓');
+        } else if (payload.kind === 'held') {
+            if (payload.text || payload.draft) showCaption('busy', payload.text || '', payload.draft || '');
+            else showBadge('busy', waitingLabel());
+        } else if (payload.kind === 'degraded') {
+            showBadge('err', label('status.LIVE_PAUSED', 'WILL WRITE AT THE END'));
+        } else if (payload.kind === 'ended') {
             // Audio stopped arriving without an end request and the main process finished alone.
             endCapture();
             draining = false;
@@ -284,6 +388,7 @@ window.VTC = window.VTC || {};
         startRecording,
         stopRecording,
         cancelRecording,
+        formatCaptionParts,
         handlesStart: () => window.VTC?.settings?.currentSttConfig?.liveDictation !== false,
         get isActive() { return !!session; },
         get isDraining() { return draining; },

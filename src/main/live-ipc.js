@@ -101,7 +101,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     const started = Date.now();
     return live.end(sessionId, { cancel: cancel === true })
       .then((result) => {
-        logger.info(`[main] live DONE | session: ${sessionId} | ok: ${!!result.success} | code: ${result.code || 'ok'} | phrases: ${result.phrases ?? 0} | typed: ${result.typedChars ?? 0} | held: ${result.heldChars ?? 0} | ms: ${Date.now() - started}`);
+        logger.info(`[main] live DONE | session: ${sessionId} | ok: ${!!result.success} | code: ${result.code || 'ok'} | phrases: ${result.phrases ?? 0} | rolls: ${result.rollCalls ?? 0} | previewMs: ${result.firstPreviewMs ?? '-'} | typed: ${result.typedChars ?? 0} | held: ${result.heldChars ?? 0} | ms: ${Date.now() - started}`);
         return result;
       })
       .catch((error) => {

@@ -26,6 +26,32 @@ window.VTC = window.VTC || {};
     let vizErrLogged = false;
     let lastPaint = -Infinity;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let auroraSprite = null;
+    const oceanWaveX = new Float32Array(45);
+    const oceanWaveY = new Float32Array(45);
+    let oceanGradStyle = '';
+    let oceanBackGrad = null;
+    let oceanBackGradActive = null;
+    let oceanFrontGrad = null;
+    let oceanFrontGradActive = null;
+
+    function getAuroraSprite(col) {
+        if (auroraSprite) return auroraSprite;
+        if (typeof document.createElement !== 'function') return null;
+        const size = 64;
+        const off = document.createElement('canvas');
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext('2d');
+        const g = octx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        g.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 1)`);
+        g.addColorStop(0.5, 'rgba(192, 132, 252, 0.5)');
+        g.addColorStop(1, 'rgba(192, 132, 252, 0)');
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, size, size);
+        auroraSprite = off;
+        return auroraSprite;
+    }
 
     // v4.1.1 palette.
     function getStyleColors(style) {
@@ -97,6 +123,21 @@ window.VTC = window.VTC || {};
                 const width = canvas.width;
                 const baseLine = centerY + 32;
                 const breath = isRecordingNow ? 1 : 0.5 + 0.5 * Math.sin(elapsed * 1.8);
+                if (oceanGradStyle !== currentStyle) {
+                    oceanGradStyle = currentStyle;
+                    oceanBackGrad = canvasCtx.createLinearGradient(0, baseLine - 10, 0, canvas.height);
+                    oceanBackGrad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 0.12)`);
+                    oceanBackGrad.addColorStop(1, 'transparent');
+                    oceanBackGradActive = canvasCtx.createLinearGradient(0, baseLine - 10, 0, canvas.height);
+                    oceanBackGradActive.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 0.25)`);
+                    oceanBackGradActive.addColorStop(1, 'transparent');
+                    oceanFrontGrad = canvasCtx.createLinearGradient(0, baseLine - 20, 0, canvas.height);
+                    oceanFrontGrad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 0.28)`);
+                    oceanFrontGrad.addColorStop(1, `rgba(${col.r}, ${col.g}, ${col.b}, 0)`);
+                    oceanFrontGradActive = canvasCtx.createLinearGradient(0, baseLine - 20, 0, canvas.height);
+                    oceanFrontGradActive.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 0.5)`);
+                    oceanFrontGradActive.addColorStop(1, `rgba(${col.r}, ${col.g}, ${col.b}, 0)`);
+                }
 
                 canvasCtx.beginPath();
                 for (let i = 0; i <= wavePoints; i++) {
@@ -111,15 +152,11 @@ window.VTC = window.VTC || {};
                 canvasCtx.lineTo(width, canvas.height);
                 canvasCtx.lineTo(0, canvas.height);
                 canvasCtx.closePath();
-                const backGrad = canvasCtx.createLinearGradient(0, baseLine - 10, 0, canvas.height);
-                backGrad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, ${isRecordingNow ? 0.25 : 0.12})`);
-                backGrad.addColorStop(1, 'transparent');
-                canvasCtx.fillStyle = backGrad;
+                canvasCtx.fillStyle = isRecordingNow ? oceanBackGradActive : oceanBackGrad;
                 canvasCtx.fill();
 
-                const front = new Path2D();
                 for (let i = 0; i <= wavePoints; i++) {
-                    const x = (i / wavePoints) * width;
+                    oceanWaveX[i] = (i / wavePoints) * width;
                     let amp = 0;
                     if (isRecordingNow && dataArray && bufferLength > 0) {
                         const bin = Math.min(bufferLength - 1, Math.floor((i / wavePoints) * (bufferLength / 2)));
@@ -127,29 +164,33 @@ window.VTC = window.VTC || {};
                     } else {
                         amp = Math.sin(elapsed * 2.5 + i * 0.35) * 4.5 * breath;
                     }
-                    const y = baseLine - Math.sin(elapsed * 3.2 + (i / wavePoints) * Math.PI * 4) * (5 + amp);
-                    if (i === 0) front.moveTo(x, y);
-                    else front.lineTo(x, y);
+                    oceanWaveY[i] = baseLine - Math.sin(elapsed * 3.2 + (i / wavePoints) * Math.PI * 4) * (5 + amp);
                 }
-                const wave = new Path2D(front);
-                wave.lineTo(width, canvas.height);
-                wave.lineTo(0, canvas.height);
-                wave.closePath();
 
-                const grad = canvasCtx.createLinearGradient(0, baseLine - 20, 0, canvas.height);
-                const alpha = isRecordingNow ? 0.5 : 0.28;
-                grad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`);
-                grad.addColorStop(1, `rgba(${col.r}, ${col.g}, ${col.b}, 0)`);
-                canvasCtx.fillStyle = grad;
-                canvasCtx.fill(wave);
+                canvasCtx.beginPath();
+                for (let i = 0; i <= wavePoints; i++) {
+                    if (i === 0) canvasCtx.moveTo(oceanWaveX[i], oceanWaveY[i]);
+                    else canvasCtx.lineTo(oceanWaveX[i], oceanWaveY[i]);
+                }
+                canvasCtx.lineTo(width, canvas.height);
+                canvasCtx.lineTo(0, canvas.height);
+                canvasCtx.closePath();
+                canvasCtx.fillStyle = isRecordingNow ? oceanFrontGradActive : oceanFrontGrad;
+                canvasCtx.fill();
 
+                canvasCtx.beginPath();
+                for (let i = 0; i <= wavePoints; i++) {
+                    if (i === 0) canvasCtx.moveTo(oceanWaveX[i], oceanWaveY[i]);
+                    else canvasCtx.lineTo(oceanWaveX[i], oceanWaveY[i]);
+                }
                 canvasCtx.lineWidth = isRecordingNow ? 2.5 : 1.6;
                 canvasCtx.strokeStyle = `rgba(${col.r}, ${col.g}, ${col.b}, ${isRecordingNow ? 0.95 : 0.6})`;
-                canvasCtx.stroke(front);
+                canvasCtx.stroke();
 
             } else if (currentStyle === 'aurora') {
                 const smoothedVol = window.VTC?.vad?.smoothedSpeechVolume || 0;
                 const intensity = (isRecordingNow && dataArray) ? (smoothedVol / 100) : 0.3;
+                const sprite = getAuroraSprite(col);
 
                 auroraParticles.forEach((p) => {
                     p.y += frames * p.vy * (1 + intensity * 1.5);
@@ -163,17 +204,23 @@ window.VTC = window.VTC || {};
                     const py = centerY + p.y;
                     const r = Math.max(1, p.radius * (1 + intensity * 0.8));
                     const alpha = Math.min(1, p.alpha * (0.6 + intensity * 0.8));
+                    const rad = r * 2.5;
 
-                    const pGrad = canvasCtx.createRadialGradient(px, py, 0, px, py, r * 2.5);
-                    pGrad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`);
-                    pGrad.addColorStop(0.5, `rgba(192, 132, 252, ${alpha * 0.5})`);
-                    pGrad.addColorStop(1, 'transparent');
-
-                    canvasCtx.fillStyle = pGrad;
-                    canvasCtx.beginPath();
-                    canvasCtx.arc(px, py, r * 2.5, 0, Math.PI * 2);
-                    canvasCtx.fill();
+                    if (sprite) {
+                        canvasCtx.globalAlpha = alpha;
+                        canvasCtx.drawImage(sprite, px - rad, py - rad, rad * 2, rad * 2);
+                    } else {
+                        const pGrad = canvasCtx.createRadialGradient(px, py, 0, px, py, rad);
+                        pGrad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha})`);
+                        pGrad.addColorStop(0.5, `rgba(192, 132, 252, ${alpha * 0.5})`);
+                        pGrad.addColorStop(1, 'transparent');
+                        canvasCtx.fillStyle = pGrad;
+                        canvasCtx.beginPath();
+                        canvasCtx.arc(px, py, rad, 0, Math.PI * 2);
+                        canvasCtx.fill();
+                    }
                 });
+                if (sprite) canvasCtx.globalAlpha = 1;
 
             } else if (currentStyle === 'terminal') {
                 const barCount = 14;

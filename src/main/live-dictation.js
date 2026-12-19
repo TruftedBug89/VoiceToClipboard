@@ -1,13 +1,15 @@
 // src/main/live-dictation.js
-// Live dictation sessions: phrases are transcribed while the speaker keeps talking and typed
-// into the focused text field one by one. The recording buffer is the source of truth. Audio that
-// an incremental pass could not confirm stays addressable and is transcribed once more when the
-// session ends, so nothing the speaker said is dropped.
+// Live dictation sessions: fast offline models run rolling LocalAgreement-3 previews and type
+// stabilized words mid-speech while the full phrase buffer remains the source of truth.
+// Audio that an incremental pass could not confirm stays addressable and is transcribed once more
+// when the session ends, so nothing the speaker said is dropped.
 //
 // This module has no Electron or Win32 dependencies: every side effect is injected, which keeps
 // the session logic unit-testable in plain Node.
 
 const { createLiveSegmenter } = require('../../stt/live-segmenter');
+const { createPhraseAgreement, formatJoinPiece } = require('../../stt/live-agreement');
+const { getModel } = require('../../stt/model-registry');
 const { pcmToWav } = require('../../stt/audio');
 const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
 
@@ -19,10 +21,28 @@ const MAX_BLOCK_BYTES = 16000 * 4 * 2;
 const MIN_CHUNK_SAMPLES = Math.round(16000 * 0.15);
 // Cloud phrases cost quota. After this many incremental requests the rest waits for one final pass.
 const GEMINI_MAX_INCREMENTAL = 4;
+const SAMPLE_RATE = 16000;
+// Benchmarked on 12 saved recordings (391s): pauseMs=1500 cuts premature periods in half and
+// improves accuracy over 650ms, while rolling 450ms + LA-3 + holdTail=2 shows UI words in ~750ms
+// and streams stabilized words mid-speech with better WER than old phrase-only 650ms.
 const TUNING = {
-  local: { pauseMs: 650, minSpeechMs: 160, giveUpMs: 4000, maxSegmentMs: 12000 },
-  gemini: { pauseMs: 900, minSpeechMs: 900, giveUpMs: 6000, maxSegmentMs: 20000 }
+  local: {
+    pauseMs: 1500, minSpeechMs: 160, giveUpMs: 4000, maxSegmentMs: 12000,
+    rollIntervalMs: 450, minRollMs: 450, agreeN: 3, holdTail: 2
+  },
+  gemini: {
+    pauseMs: 1500, minSpeechMs: 900, giveUpMs: 6000, maxSegmentMs: 20000,
+    rollIntervalMs: 0, minRollMs: 0, agreeN: 3, holdTail: 2
+  }
 };
+
+function defaultIsFastModel(modelKey) {
+  try {
+    return getModel(modelKey).fast === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Joins a newly recognized phrase onto the transcript with a single separating space.
@@ -47,6 +67,7 @@ function joinPhrase(existing, addition) {
  * @param {() => object} deps.loadConfig
  * @param {(payload: object) => void} deps.onUpdate Notifies the widget.
  * @param {(sessionId: number) => void} [deps.onIdle] Audio stopped arriving without an end request.
+ * @param {(modelKey: string) => boolean} [deps.isFastModel] Enables rolling LocalAgreement when true.
  * @param {Function} [deps.appendHistory]
  * @param {Function} [deps.saveRecording]
  * @param {() => void} [deps.pressEnter]
@@ -56,12 +77,24 @@ function joinPhrase(existing, addition) {
 function createLiveDictation(deps) {
   const maxGeminiChunks = deps.maxGeminiChunks ?? GEMINI_MAX_INCREMENTAL;
   const idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+  const checkFastModel = deps.isFastModel ?? defaultIsFastModel;
   const sessions = new Map();
   let nextId = 0;
 
+  function canTypeInto(session) {
+    return !!session.target && !session.target.password && deps.isTargetFocused(session.target);
+  }
+
   function notify(session, kind, extra = {}) {
     try {
-      deps.onUpdate({ sessionId: session.id, kind, chars: session.text.length, heldChars: session.held.length, ...extra });
+      deps.onUpdate({
+        sessionId: session.id,
+        kind,
+        chars: session.text.length,
+        heldChars: session.held.length,
+        focused: canTypeInto(session),
+        ...extra
+      });
     } catch (e) { /* the widget may be gone */ }
   }
 
@@ -77,16 +110,15 @@ function createLiveDictation(deps) {
     if (session.unconfirmedFrom === null) session.unconfirmedFrom = from;
   }
 
-  // Marks audio as not yet confirmed and reports the failure that caused it.
   function degrade(session, code, stage) {
     hold(session, session.activeRangeStart);
     session.degraded = { code: code || 'TRANSCRIPTION_ERROR', stage };
-    notify(session, 'degraded', { code: session.degraded.code });
+    notify(session, 'degraded', { code: session.degraded.code, draft: '' });
   }
 
-  async function transcribeChunk(session, samples) {
+  async function transcribeChunk(session, samples, { skipVerify = false } = {}) {
     if (session.engine === 'gemini') {
-      const wav = pcmToWav(samples, 16000);
+      const wav = pcmToWav(samples, SAMPLE_RATE);
       return deps.geminiTranscriber({
         arrayBuffer: wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength),
         mimeType: 'audio/wav',
@@ -97,66 +129,168 @@ function createLiveDictation(deps) {
       engine: 'local',
       modelKey: session.modelKey,
       pcm: samples,
-      sampleRate: 16000,
+      sampleRate: SAMPLE_RATE,
       // Keep the model warm between phrases; eco mode unloads it when the session ends.
       ecoMode: false,
       uiLanguage: session.uiLanguage,
-      deliver: false
+      deliver: false,
+      skipVerify
     });
   }
 
-  // Adds recognized text to the transcript and types it when the captured field has focus.
-  function acceptPhrase(session, text) {
-    session.phrases++;
-    session.text = joinPhrase(session.text, text);
+  // Appends confirmed text (either a rolling stable delta or a final phrase tail) and types it
+  // immediately when the captured field still has focus.
+  function acceptPiece(session, text, { isSentenceEnd = false, isFinalPhrase = false } = {}) {
+    if (isFinalPhrase) session.phrases++;
     const soFar = session.typed + session.held;
-    const piece = (soFar && !/\s$/.test(soFar) ? ' ' : '') + text;
+    const { piece, strippedDot } = formatJoinPiece(soFar, text, {
+      isSentenceEnd,
+      holdTrailingPeriod: session.holdTrailingPeriod,
+      continuation: true
+    });
+    session.pendingHeldDot = !isSentenceEnd && strippedDot;
+    if (!piece) {
+      if (isFinalPhrase) notify(session, session.held ? 'held' : (session.text ? 'typed' : 'preview'), { text: session.text, draft: '' });
+      return false;
+    }
+    session.text += piece;
     const pending = session.held + piece;
-    const canType = !!session.target && !session.target.password && deps.isTargetFocused(session.target);
-    if (canType && deps.typeInto(session.target, pending)) {
+    const draft = isFinalPhrase ? '' : session.draft;
+    if (canTypeInto(session) && deps.typeInto(session.target, pending)) {
       session.typed += pending;
       session.held = '';
-      notify(session, 'typed', { text: session.text });
+      notify(session, 'typed', { text: session.text, draft });
     } else {
       session.held = pending;
-      notify(session, 'held', { text: session.text });
+      notify(session, 'held', { text: session.text, draft });
+    }
+    return true;
+  }
+
+  // Restores a single closing period when the speaker ends right after a held mid-session pause.
+  function flushHeldPeriod(session) {
+    if (!session.pendingHeldDot) return;
+    session.pendingHeldDot = false;
+    const soFar = session.typed + session.held;
+    if (!soFar || /[.!?]["'’)]?\s*$/.test(soFar)) return;
+    session.text += '.';
+    const pending = session.held + '.';
+    if (canTypeInto(session) && deps.typeInto(session.target, pending)) {
+      session.typed += pending;
+      session.held = '';
+    } else {
+      session.held = pending;
     }
   }
 
-  function applyResult(session, result) {
-    if (result && result.success && result.text) {
-      if (result.model) session.model = result.model;
-      acceptPhrase(session, result.text);
+  function applyResult(session, result, { isSentenceEnd = false, isFinalPhrase = true } = {}) {
+    if (!result || !result.success) return false;
+    if (result.model) session.model = result.model;
+    const rawText = result.text || '';
+    if (!rawText) return false;
+    const { tail } = session.agreement.finalize(rawText);
+    session.draft = '';
+    if (!tail) {
+      if (isFinalPhrase) {
+        session.phrases++;
+        notify(session, session.held ? 'held' : 'typed', { text: session.text, draft: '' });
+      }
       return true;
     }
-    return false;
+    acceptPiece(session, tail, { isSentenceEnd, isFinalPhrase });
+    return true;
+  }
+
+  async function processRoll(session, start, end, generation) {
+    if (session.cancelled || session.ending || session.unconfirmedFrom !== null) return;
+    if (generation !== session.phraseGen || session.finalPending > 0) return;
+    const samples = session.segmenter.slice(start, end);
+    if (samples.length < MIN_CHUNK_SAMPLES) return;
+    const t0 = Date.now();
+    session.rollCalls++;
+    let result;
+    try {
+      result = await transcribeChunk(session, samples, { skipVerify: true });
+    } catch {
+      result = null;
+    }
+    const elapsedMs = Date.now() - t0;
+    // Adaptive throttle: keep rolling decode below ~33% of real time on slower CPUs.
+    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * 3);
+    session.nextRollSample = Math.max(session.nextRollSample, end + Math.round(nextIntervalMs * SAMPLE_RATE / 1000));
+    if (session.cancelled || session.ending || generation !== session.phraseGen || session.finalPending > 0) return;
+    if (!result || !result.success || !result.text) return;
+    if (result.model) session.model = result.model;
+    if (session.firstPreviewMs === null) session.firstPreviewMs = Date.now() - session.startedAt;
+
+    const { stableAppend, draft } = session.agreement.update(result.text);
+    session.draft = draft;
+    if (stableAppend) {
+      acceptPiece(session, stableAppend, { isSentenceEnd: false, isFinalPhrase: false });
+    } else if (draft !== session.lastDraftSent) {
+      session.lastDraftSent = draft;
+      notify(session, 'preview', { text: session.text, draft });
+    }
+  }
+
+  function maybeScheduleRoll(session) {
+    if (!session.fastModel || session.engine !== 'local') return;
+    if (session.cancelled || session.ending || session.unconfirmedFrom !== null) return;
+    if (session.rollInFlight || session.finalPending > 0 || !session.segmenter.hasOpenPhrase) return;
+    const start = session.segmenter.openPhraseStart;
+    const end = session.segmenter.totalSamples;
+    if (start === null || end - start < Math.round(session.tuning.minRollMs * SAMPLE_RATE / 1000)) return;
+    if (end < session.nextRollSample) return;
+
+    session.rollInFlight = true;
+    session.nextRollSample = end + Math.round(session.tuning.rollIntervalMs * SAMPLE_RATE / 1000);
+    const generation = session.phraseGen;
+    session.queue = session.queue
+      .then(() => processRoll(session, start, end, generation))
+      .catch(() => {})
+      .finally(() => { session.rollInFlight = false; });
   }
 
   async function processRange(session, range) {
-    if (session.cancelled || session.unconfirmedFrom !== null) return;
-    if (session.engine === 'gemini' && session.incremental >= maxGeminiChunks) {
-      hold(session, range.start);
-      return;
-    }
-    session.activeRangeStart = range.start;
-    const samples = session.segmenter.slice(range.start, range.end);
-    if (samples.length < MIN_CHUNK_SAMPLES) return;
-    session.incremental++;
-    let result;
     try {
-      result = await transcribeChunk(session, samples);
-    } catch (error) {
-      result = { success: false, code: 'TRANSCRIPTION_ERROR', error: sanitizeErrorMessage(error) };
-    }
-    if (session.cancelled) return;
-    if (applyResult(session, result)) return;
-    // No speech is a definitive answer for the phrase; any other failure keeps its audio pending.
-    if (!result || !result.success) {
-      if (!result || result.code !== 'NO_SPEECH') degrade(session, result?.code, 'incremental');
+      if (session.cancelled || session.unconfirmedFrom !== null) return;
+      if (session.engine === 'gemini' && session.incremental >= maxGeminiChunks) {
+        hold(session, range.start);
+        return;
+      }
+      session.activeRangeStart = range.start;
+      const samples = session.segmenter.slice(range.start, range.end);
+      if (samples.length < MIN_CHUNK_SAMPLES) {
+        session.agreement.reset();
+        session.draft = '';
+        return;
+      }
+      session.incremental++;
+      let result;
+      try {
+        result = await transcribeChunk(session, samples, { skipVerify: false });
+      } catch (error) {
+        result = { success: false, code: 'TRANSCRIPTION_ERROR', error: sanitizeErrorMessage(error) };
+      }
+      if (session.cancelled) return;
+      const isSentenceEnd = range.reason === 'flush' || range.reason === 'short' || range.reason === 'sweep';
+      if (applyResult(session, result, { isSentenceEnd, isFinalPhrase: true })) return;
+      session.agreement.reset();
+      session.draft = '';
+      // No speech is a definitive answer for the phrase; any other failure keeps its audio pending.
+      if (!result || !result.success) {
+        if (!result || result.code !== 'NO_SPEECH') degrade(session, result?.code, 'incremental');
+      }
+    } finally {
+      session.phraseGen++;
+      session.finalPending = Math.max(0, session.finalPending - 1);
+      session.nextRollSample = 0;
+      session.lastDraftSent = '';
     }
   }
 
   function enqueue(session, range) {
+    session.finalPending++;
     session.queue = session.queue.then(() => processRange(session, range)).catch(() => {});
   }
 
@@ -172,12 +306,19 @@ function createLiveDictation(deps) {
    */
   function begin({ engine, modelKey, uiLanguage, target, hint }) {
     const config = deps.loadConfig();
+    const chosenEngine = engine === 'gemini' ? 'gemini' : 'local';
+    const chosenModel = modelKey || config.localModelKey;
+    const tuning = TUNING[chosenEngine];
+    const fastModel = chosenEngine === 'local' && tuning.rollIntervalMs > 0 && checkFastModel(chosenModel) === true;
     const session = {
       id: ++nextId,
-      engine: engine === 'gemini' ? 'gemini' : 'local',
-      modelKey: modelKey || config.localModelKey,
+      engine: chosenEngine,
+      modelKey: chosenModel,
       uiLanguage,
       target: target || null,
+      tuning,
+      fastModel,
+      holdTrailingPeriod: true,
       startedAt: Date.now(),
       keepClipboard: config.alwaysCopyToClipboard !== false || config.outputMode === 'clipboard',
       pressEnter: config.pressEnter === true,
@@ -185,8 +326,12 @@ function createLiveDictation(deps) {
       releaseModel: config.ecoMode !== false,
       segmenter: createLiveSegmenter({
         threshold: typeof config.silenceThreshold === 'number' ? config.silenceThreshold : 12,
-        ...TUNING[engine === 'gemini' ? 'gemini' : 'local']
+        pauseMs: tuning.pauseMs,
+        minSpeechMs: tuning.minSpeechMs,
+        giveUpMs: tuning.giveUpMs,
+        maxSegmentMs: tuning.maxSegmentMs
       }),
+      agreement: createPhraseAgreement({ agreeN: tuning.agreeN, holdTail: tuning.holdTail }),
       queue: Promise.resolve(),
       idleTimer: null,
       ending: false,
@@ -195,6 +340,15 @@ function createLiveDictation(deps) {
       degraded: null,
       activeRangeStart: 0,
       incremental: 0,
+      rollCalls: 0,
+      rollInFlight: false,
+      finalPending: 0,
+      phraseGen: 0,
+      nextRollSample: 0,
+      firstPreviewMs: null,
+      draft: '',
+      lastDraftSent: '',
+      pendingHeldDot: false,
       text: '',
       typed: '',
       held: '',
@@ -221,7 +375,9 @@ function createLiveDictation(deps) {
     const session = sessions.get(sessionId);
     if (!session || session.ending) return false;
     armIdle(session);
-    for (const range of session.segmenter.push(block, level)) enqueue(session, range);
+    const closed = session.segmenter.push(block, level);
+    for (const range of closed) enqueue(session, range);
+    if (!closed.length) maybeScheduleRoll(session);
     return true;
   }
 
@@ -232,14 +388,15 @@ function createLiveDictation(deps) {
   async function finalPass(session) {
     const samples = session.segmenter.slice(session.unconfirmedFrom, session.segmenter.totalSamples);
     session.unconfirmedFrom = null;
+    session.agreement.reset();
     if (samples.length < MIN_CHUNK_SAMPLES) return;
     let result;
     try {
-      result = await transcribeChunk(session, samples);
+      result = await transcribeChunk(session, samples, { skipVerify: false });
     } catch (error) {
       result = { success: false, code: 'TRANSCRIPTION_ERROR', error: sanitizeErrorMessage(error) };
     }
-    if (session.cancelled || applyResult(session, result)) return;
+    if (session.cancelled || applyResult(session, result, { isSentenceEnd: true, isFinalPhrase: true })) return;
     if (!result || !result.success) {
       if (!result || result.code !== 'NO_SPEECH') {
         session.degraded = { code: result?.code || 'TRANSCRIPTION_ERROR', stage: 'final' };
@@ -253,10 +410,10 @@ function createLiveDictation(deps) {
    */
   async function finish(session) {
     if (session.cancelled) return { success: false, code: 'CANCELLED' };
+    flushHeldPeriod(session);
     let fallback = false;
     if (session.held) {
-      const canType = !!session.target && !session.target.password && deps.isTargetFocused(session.target);
-      if (canType && deps.typeInto(session.target, session.held)) {
+      if (canTypeInto(session) && deps.typeInto(session.target, session.held)) {
         session.typed += session.held;
         session.held = '';
       } else {
@@ -270,7 +427,7 @@ function createLiveDictation(deps) {
     let recordingPath = null;
     if (session.text && session.saveRecording && deps.saveRecording) {
       try {
-        recordingPath = await deps.saveRecording({ pcm: session.segmenter.audio(), sampleRate: 16000, mimeType: 'audio/wav' });
+        recordingPath = await deps.saveRecording({ pcm: session.segmenter.audio(), sampleRate: SAMPLE_RATE, mimeType: 'audio/wav' });
       } catch (e) { recordingPath = null; }
     }
     if (session.text && deps.appendHistory) {
@@ -287,7 +444,7 @@ function createLiveDictation(deps) {
       if (session.degraded) return { success: false, code: session.degraded.code };
       return { success: false, code: 'NO_SPEECH', error: 'No speech detected.' };
     }
-    const summary = {
+    return {
       success: true,
       text: session.text,
       model: session.model,
@@ -295,10 +452,11 @@ function createLiveDictation(deps) {
       typedChars: session.typed.length,
       heldChars: session.held.length,
       phrases: session.phrases,
+      rollCalls: session.rollCalls,
+      firstPreviewMs: session.firstPreviewMs,
       capped: session.segmenter.capped,
       degraded: session.degraded ? session.degraded.code : null
     };
-    return summary;
   }
 
   /**
@@ -344,4 +502,4 @@ function createLiveDictation(deps) {
   };
 }
 
-module.exports = { createLiveDictation, joinPhrase, GEMINI_MAX_INCREMENTAL, MAX_BLOCK_BYTES };
+module.exports = { createLiveDictation, joinPhrase, GEMINI_MAX_INCREMENTAL, MAX_BLOCK_BYTES, TUNING };

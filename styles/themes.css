@@ -292,6 +292,10 @@
  letter-spacing: 0.08em;
  text-transform: uppercase;
 }
+:root[data-widget-style="terminal"] #status-badge.caption {
+ letter-spacing: 0.01em;
+ text-transform: none;
+}
 :root[data-widget-style="terminal"] #status-badge:not(.busy) .rec-dot {
  border-radius: 2px;
 }
