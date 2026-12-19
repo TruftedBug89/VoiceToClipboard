@@ -304,6 +304,8 @@
  "models.tier.x-asr": "X-ASR",
  "model.x-asr-zh-en.name": "X-ASR",
   "picker.installed": "Installed",
+  "picker.sortSize": "Sorted by size: smallest to largest",
+  "picker.liveTag": "Live",
   "status.LIVE": "LIVE",
   "status.LIVE_CLICK_FIELD": "CLICK YOUR TEXT FIELD",
   "status.LIVE_NO_FIELD": "NO TEXT FIELD",

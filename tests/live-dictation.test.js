@@ -138,6 +138,7 @@ test('fast local models emit live preview drafts and type stabilized words mid-s
         'one two three four',
         'one two three four five',
         'one two three four five six',
+        'one two three four five six seven',
         'one two three four five six seven'
     ];
     let step = 0;

@@ -30,6 +30,7 @@ window.VTC = window.VTC || {};
     const micContainer = document.getElementById('mic-container');
     const statusBadge = document.getElementById('status-badge');
     const statusText = document.getElementById('status-text');
+    const statusNew = document.getElementById('status-new');
     const statusDraft = document.getElementById('status-draft');
     const retryBtn = document.getElementById('retry-btn');
     const retranscribeBtn = document.getElementById('retranscribe-btn');
@@ -41,11 +42,13 @@ window.VTC = window.VTC || {};
 
     function setStatus(mode, text) {
         const trText = window.VTC?.i18n?.tr(text) || text;
+        if (statusNew) { statusNew.textContent = ''; statusNew.classList.remove('pop'); }
         if (statusDraft) statusDraft.textContent = '';
         if (statusText && statusText.textContent !== trText) {
             statusText.textContent = trText;
         }
         if (statusBadge) {
+            statusBadge.style.setProperty('--mic-level', '0');
             statusBadge.classList.remove('busy', 'done', 'dim', 'err', 'caption');
             if (mode) statusBadge.classList.add(mode);
             statusBadge.classList.add('visible');

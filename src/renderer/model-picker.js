@@ -25,6 +25,12 @@ window.VTC.modelPicker = (() => {
         return node;
     }
 
+    function shortRam(value) {
+        const raw = String(value || '').trim();
+        if (!raw) return '';
+        return raw.replace(/^about\s+/i, '~');
+    }
+
     function draw() {
         const needle = query.value.toLowerCase().trim();
         const focusTier = document.activeElement?.dataset.tier;
@@ -35,26 +41,37 @@ window.VTC.modelPicker = (() => {
             if (!['all', 'installed'].includes(filter) && !langs.includes(filter)) continue;
             const name = t('models.tier.' + model.tier, null, model.name);
             const summary = t('picker.fit.' + model.tier);
-            const fields = [name, summary, model.name, ...langs, ...langs.map(code => t('lang.' + code))];
+            const ramText = shortRam(model.ramEstimate);
+            const fields = [name, summary, model.name, ramText, ...langs, ...langs.map(code => t('lang.' + code))];
             if (needle && !fields.join(' ').toLowerCase().includes(needle)) continue;
+
             const row = element('button', 'model-option', '');
             row.type = 'button';
             row.dataset.tier = model.tier;
             const active = model.tier === selected;
             row.setAttribute('aria-pressed', String(active));
+
             const main = element('span', 'picker-main', '');
             const title = element('span', 'picker-name', name);
+            if (model.installed) title.append(element('span', 'mo-chip mo-installed', t('model.installed')));
             if (model.tier === suggested) title.append(element('span', 'mo-chip', t('models.recommended')));
+            if (model.fast) title.append(element('span', 'mo-chip mo-fast', t('picker.liveTag', null, 'Live')));
             main.append(title, element('span', 'picker-fit', summary));
-            const size = Math.round(model.downloadBytes / 1048576);
-            const status = element('span', model.installed ? 'picker-ready' : 'picker-size',
-                model.installed ? t('model.installed') : size + ' MiB');
-            row.append(element('span', 'picker-mark', active ? '✓' : ''), main, status);
+
+            // Always show both download size and RAM usage, even when the model is already installed.
+            const size = Math.round((model.downloadBytes || 0) / 1048576);
+            const metrics = element('span', 'picker-metrics', '');
+            metrics.append(element('span', 'picker-size', size + ' MiB'));
+            if (ramText) metrics.append(element('span', 'picker-ram', ramText));
+
+            row.append(element('span', 'picker-mark', active ? '✓' : ''), main, metrics);
             row.addEventListener('click', () => selectModel(model.tier));
             fragment.append(row);
         }
         const count = fragment.childElementCount;
-        byId('picker-count').textContent = count ? t('picker.count', { count }) : t('picker.empty');
+        const countLabel = count ? t('picker.count', { count }) : t('picker.empty');
+        const sortLabel = t('picker.sortSize', null, 'Sorted by size: smallest to largest');
+        byId('picker-count').textContent = count ? `${countLabel} · ${sortLabel}` : countLabel;
         list.replaceChildren(fragment);
         for (const button of byId('picker-filters').children) {
             button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
@@ -66,8 +83,8 @@ window.VTC.modelPicker = (() => {
         if (!models.length) return;
         suggested = recommendation;
         selected = tier;
-        const rank = model => model.tier === selected ? 0 : model.tier === suggested ? 1 : model.installed ? 2 : 3;
-        catalog = [...models].sort((a, b) => rank(a) - rank(b) || a.downloadBytes - b.downloadBytes);
+        // Always order strictly from smallest download size to largest.
+        catalog = [...models].sort((a, b) => (a.downloadBytes || 0) - (b.downloadBytes || 0) || a.name.localeCompare(b.name));
         byId('model-dropdown-current').textContent = t('models.tier.' + selected);
         byId('model-dropdown-chip').hidden = suggested !== selected;
         query.placeholder = t('picker.search');
@@ -120,6 +137,14 @@ window.VTC.modelPicker = (() => {
             query.focus();
         });
         byId('picker-close').addEventListener('click', close);
+        // Clicking outside the dialog card on the dimmed backdrop closes the popup cleanly.
+        dialog.addEventListener('click', event => {
+            if (event.target !== dialog) return;
+            const rect = dialog.getBoundingClientRect();
+            const inside = event.clientX >= rect.left && event.clientX <= rect.right &&
+                event.clientY >= rect.top && event.clientY <= rect.bottom;
+            if (!inside) close();
+        });
         query.addEventListener('input', () => { draw(); list.scrollTop = 0; });
         dialog.addEventListener('keydown', event => {
             if (event.key === 'Escape') {

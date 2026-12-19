@@ -14,6 +14,7 @@ const entries = {
  expectedFiles: ['encoder_model.ort', 'decoder_model_merged.ort', 'tokens.txt'],
  sha256: '9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d',
  downloadBytes: 29858559,
+ ramEstimate: '~120 MB RAM',
  sourceUrl: 'https://github.com/moonshine-ai/moonshine',
  license: 'Moonshine AI · MIT',
  fast: true,
@@ -75,6 +76,7 @@ const entries = {
  expectedFiles: ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt'],
  sha256: '7a38ed8b13f014ad632b09ff8d22e0c6f1359dd046af9235d281dfae841b9ab9',
  downloadBytes: 153692328,
+ ramEstimate: '~380 MB RAM',
  sourceUrl: 'https://huggingface.co/nvidia/canary-180m-flash',
  license: 'NVIDIA · CC BY 4.0 · sherpa-onnx INT8',
  phraseLimit: 20
@@ -107,6 +109,7 @@ const entries = {
  expectedFiles: ['encoder-epoch-99-avg-1.int8.onnx', 'decoder-epoch-99-avg-1.onnx', 'joiner-epoch-99-avg-1.int8.onnx', 'tokens.txt'],
  sha256: '5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224',
  downloadBytes: 136396739,
+ ramEstimate: '~320 MB RAM',
  sourceUrl: 'https://github.com/Gilgamesh-J/X-ASR',
  license: 'X-ASR · Apache-2.0',
  fast: true
@@ -150,6 +153,7 @@ const entries = {
  ],
  sha256: 'c79f486d5a042af4c1ab7b53e481422fa7692a02a5f3bc8985e2c984439d1c41',
  downloadBytes: 559668201,
+ ramEstimate: '~1.2 GB RAM',
  sourceUrl: 'https://huggingface.co/Reson8/Rumble-2-Flash',
  license: 'Reson8 · Apache-2.0',
  phraseLimit: 20

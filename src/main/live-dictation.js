@@ -23,12 +23,12 @@ const MIN_CHUNK_SAMPLES = Math.round(16000 * 0.15);
 const GEMINI_MAX_INCREMENTAL = 4;
 const SAMPLE_RATE = 16000;
 // Benchmarked on 12 saved recordings (391s): pauseMs=1500 cuts premature periods in half and
-// improves accuracy over 650ms, while rolling 450ms + LA-3 + holdTail=2 shows UI words in ~750ms
-// and streams stabilized words mid-speech with better WER than old phrase-only 650ms.
+// improves accuracy over 650ms. Rolling at 260ms updates the live caption ~3.8x/s while LA-4 +
+// holdTail=2 keeps a ~1s stability gate before committing words to the target field.
 const TUNING = {
   local: {
     pauseMs: 1500, minSpeechMs: 160, giveUpMs: 4000, maxSegmentMs: 12000,
-    rollIntervalMs: 450, minRollMs: 450, agreeN: 3, holdTail: 2
+    rollIntervalMs: 260, minRollMs: 300, agreeN: 4, holdTail: 2
   },
   gemini: {
     pauseMs: 1500, minSpeechMs: 900, giveUpMs: 6000, maxSegmentMs: 20000,
@@ -218,7 +218,7 @@ function createLiveDictation(deps) {
     }
     const elapsedMs = Date.now() - t0;
     // Adaptive throttle: keep rolling decode below ~33% of real time on slower CPUs.
-    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * 3);
+    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * 2.5);
     session.nextRollSample = Math.max(session.nextRollSample, end + Math.round(nextIntervalMs * SAMPLE_RATE / 1000));
     if (session.cancelled || session.ending || generation !== session.phraseGen || session.finalPending > 0) return;
     if (!result || !result.success || !result.text) return;
