@@ -102,7 +102,9 @@ function createLiveDictation(deps) {
     clearTimeout(session.idleTimer);
     session.idleTimer = setTimeout(() => {
       session.idleTimer = null;
-      if (!session.ending) deps.onIdle?.(session.id);
+      if (!session.ending) {
+        Promise.resolve(deps.onIdle?.(session.id)).catch(() => {});
+      }
     }, idleTimeoutMs);
   }
 
@@ -358,7 +360,7 @@ function createLiveDictation(deps) {
     sessions.set(session.id, session);
     if (session.engine === 'local') {
       // Overlap model loading with the first seconds of capture.
-      deps.sttService.prepareRecording?.(session.modelKey, hint).catch(() => {});
+      Promise.resolve(deps.sttService.prepareRecording?.(session.modelKey, hint)).catch(() => {});
     }
     armIdle(session);
     return session.id;
@@ -438,7 +440,9 @@ function createLiveDictation(deps) {
         recordingPath
       ).catch(() => {});
     }
-    if (session.engine === 'local' && session.releaseModel) await deps.sttService.unloadAll?.().catch(() => {});
+    if (session.engine === 'local' && session.releaseModel) {
+      await Promise.resolve(deps.sttService.unloadAll?.()).catch(() => {});
+    }
 
     if (!session.text) {
       if (session.degraded) return { success: false, code: session.degraded.code };
@@ -483,7 +487,9 @@ function createLiveDictation(deps) {
     if (cancel) {
       session.cancelled = true;
       sessions.delete(sessionId);
-      if (session.engine === 'local' && session.releaseModel) deps.sttService.unloadAll?.().catch(() => {});
+      if (session.engine === 'local' && session.releaseModel) {
+        Promise.resolve(deps.sttService.unloadAll?.()).catch(() => {});
+      }
       return { success: true, cancelled: true, text: '' };
     }
     session.endPromise = (async () => {

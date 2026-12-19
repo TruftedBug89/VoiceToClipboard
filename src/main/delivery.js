@@ -25,11 +25,12 @@ let foregroundPoll = null;
 
 function clipTranscript(text, head = 110, tail = 70) {
  const s = String(text || '').trim();
- if (s.length <= head + tail + 4) return s;
- let h = s.slice(0, head);
+ const chars = Array.from(s);
+ if (chars.length <= head + tail + 4) return s;
+ let h = chars.slice(0, head).join('');
  const hs = h.lastIndexOf(' ');
  if (hs > head * 0.6) h = h.slice(0, hs);
- let tl = s.slice(-tail);
+ let tl = chars.slice(-tail).join('');
  const ts = tl.indexOf(' ');
  if (ts !== -1 && ts < tail * 0.4) tl = tl.slice(ts + 1);
  return `${h}…${tl}`;
@@ -112,7 +113,8 @@ function ensureBubbleWindow() {
  // Consume once: a later reload must not resurrect stale text.
  bubblePendingText = '';
  });
- bubbleWindow.on('closed', () => { bubbleWindow = null; });
+ const win = bubbleWindow;
+ win.on('closed', () => { if (bubbleWindow === win) bubbleWindow = null; });
  } catch (e) {
  // Window creation can throw during shutdown or under resource
  // pressure; degrade to clipboard-only delivery instead of throwing
@@ -142,13 +144,21 @@ function closePasteBubble() {
 
 function pasteToTarget(target, text, pressEnter = false) {
  if (!target || !win32.isWindow(target)) return;
+ const targetAddr = win32.windowAddress(target);
  if (clipboard && typeof clipboard.writeText === 'function') clipboard.writeText(text);
  win32.setForegroundWindow(target);
  setTimeout(() => {
+ const fg = win32.getForegroundWindow();
+ if (!fg || win32.windowAddress(fg) !== targetAddr) {
+ logger.warn('[delivery] paste aborted because foreground window changed');
+ maybeShowPasteBubble(text);
+ return;
+ }
  win32.sendCtrlV();
  if (pressEnter) {
  setTimeout(() => {
- win32.sendEnter();
+ const fgEnter = win32.getForegroundWindow();
+ if (fgEnter && win32.windowAddress(fgEnter) === targetAddr) win32.sendEnter();
  }, 60);
  }
  }, 80);
@@ -250,30 +260,32 @@ function deliverTranscriptionOutput(text) {
  pasteToTarget(target, clean, !!config.pressEnter);
  typed = true;
  } else {
+ const targetAddr = win32.windowAddress(target);
  win32.setForegroundWindow(target);
  // SetForegroundWindow completes asynchronously on Windows:
  // injecting immediately races the focus switch and can drop
- // keystrokes into the previous window. Defer typing like the
- // paste path does. typeUnicodeText only returns false before
- // any batch lands, so the deferred fallback below can never
- // duplicate partially typed text.
+ // keystrokes into the previous window. Re-check foreground HWND
+ // before injecting so text never lands in an unexpected window.
  typed = true;
  setTimeout(() => {
- if (!win32.isWindow(target) || isPasswordTarget(target)) {
+ const fg = win32.getForegroundWindow();
+ if (!win32.isWindow(target) || isPasswordTarget(target) || !fg || win32.windowAddress(fg) !== targetAddr) {
+ logger.warn('[delivery] unicode autotype aborted (target invalid, password, or foreground changed); falling back to paste bubble');
  lastDeliveryTyped = false;
  maybeShowPasteBubble(clean, target);
  return;
  }
  const ok = win32.typeUnicodeText(clean);
  if (!ok) {
- logger.warn('[delivery] unicode autotype injected nothing; falling back to paste bubble');
+ logger.warn('[delivery] unicode autotype failed; falling back to paste bubble');
  lastDeliveryTyped = false;
  maybeShowPasteBubble(clean, target);
  return;
  }
  if (config.pressEnter) {
  setTimeout(() => {
- win32.sendEnter();
+ const fgEnter = win32.getForegroundWindow();
+ if (fgEnter && win32.windowAddress(fgEnter) === targetAddr) win32.sendEnter();
  }, 50);
  }
  }, 80);

@@ -1,14 +1,16 @@
 const SECRET_PATTERNS = [
  [/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]'],
+ // Redact userinfo in URLs (https://user:pass@host)
+ [/([a-z][a-z0-9+.-]*:\/\/)[^/\s@:]+:[^/\s@]+@/gi, '$1[REDACTED]:[REDACTED]@'],
  // Full Authorization headers first: consume scheme + credential together
  // (`Authorization: Basic <base64 user:pass>` must not leave the b64 half).
- [/(authorization\s*[:=]\s*(?:Bearer|Basic|Token)?\s*)[A-Za-z0-9._~+\/=-]{8,}/gi, '$1[REDACTED]'],
+ [/(authorization["']?\s*[:=]\s*["']?(?:Bearer|Basic|Token)?\s*)[A-Za-z0-9._~+\/=-]{8,}/gi, '$1[REDACTED]'],
  // Query params, including suffixed names (?authkey=, &refresh_token=, ...).
- [/([?&][\w.-]*(?:key|token)=)[^&\s"']+/gi, '$1[REDACTED]'],
- [/((?:key|api[_-]?key|api_key|token|authorization|x-goog-api-key|x-api-key)\s*[:=]\s*(?:Bearer\s+)?)[^\s,;"']+/gi, '$1[REDACTED]'],
+ [/([?&][\w.-]*(?:key|token|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]'],
+ [/((?:key|api[_-]?key|token|authorization|x-goog-api-key|x-api-key|client[_-]?secret|password|passwd|secret)["']?\s*[:=]\s*["']?(?:Bearer\s+)?)[^\s,;"'}]+/gi, '$1[REDACTED]'],
  // Scheme-prefixed credentials. Basic covers `Authorization: Basic <base64
  // user:pass>` where the credential itself must never survive redaction.
- [/((?:Bearer|Basic|Token)\s+)[A-Za-z0-9._~+\/\-]{8,}/g, '$1[REDACTED]']
+ [/((?:Bearer|Basic|Token)\s+)[A-Za-z0-9._~+\/\-]{8,}/gi, '$1[REDACTED]']
 ];
 
 // Hostile thrown values (throwing toString / Symbol.toPrimitive) must never

@@ -23,7 +23,7 @@ try {
  time: 'uint32',
  dwExtraInfo: 'uintptr'
  });
- if (process.arch === 'x64') {
+ if (process.arch !== 'ia32') {
  koffi.struct('INPUT', {
  type: 'uint32',
  padding: 'uint32',
@@ -61,7 +61,7 @@ try {
   getWindowThreadProcessId: user32.func('uint32 GetWindowThreadProcessId(void* hwnd, void*)'),
   getGuiThreadInfo: user32.func('bool GetGUIThreadInfo(uint32 idThread, _Inout_ GUITHREADINFO *info)'),
   getClassName: user32.func('int GetClassNameW(void* hwnd, ushort *name, int max)'),
-  getWindowStyle: user32.func(process.arch === 'x64'
+  getWindowStyle: user32.func(process.arch !== 'ia32'
   ? 'intptr GetWindowLongPtrW(void* hwnd, int index)'
   : 'int32 GetWindowLongW(void* hwnd, int index)')
   };
@@ -121,11 +121,24 @@ function typeUnicodeText(text) {
  makeInput({ wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 })
  );
  } else {
+ const cp = text.codePointAt(i);
+ if (cp > 0xFFFF) {
+ const hi = text.charCodeAt(i);
+ const lo = text.charCodeAt(i + 1);
+ inputs.push(
+ { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: hi, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 }, dummy: 0 },
+ { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: lo, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 }, dummy: 0 },
+ { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: lo, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, dummy: 0 },
+ { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: hi, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, dummy: 0 }
+ );
+ i++;
+ } else {
  const codeUnit = text.charCodeAt(i);
  inputs.push(
  makeInput({ wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 }),
  makeInput({ wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 })
  );
+ }
  }
  }
 

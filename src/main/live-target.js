@@ -62,9 +62,9 @@ function createLiveTarget(platform) {
     const foreground = platform.getForegroundWindow();
     if (!foreground || platform.windowAddress(foreground) !== target.address) return false;
     const focus = platform.getFocusInfo(foreground);
-    if (focus && focus.password) return false;
+    if (!focus || focus.password) return false;
     if (target.focusAddress === null) return true;
-    return !!focus && !!focus.focusHwnd && platform.windowAddress(focus.focusHwnd) === target.focusAddress;
+    return !!focus.focusHwnd && platform.windowAddress(focus.focusHwnd) === target.focusAddress;
   }
 
   /**
