@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VoiceToClipboard</string>
+    <string name="tile_label">Dictar</string>
+    <string name="tab_dictate">Dictar</string>
+    <string name="tab_history">Historial</string>
+    <string name="tab_settings">Ajustes</string>
+    <string name="status_idle">Toca para dictar</string>
+    <string name="status_recording">Escuchando</string>
+    <string name="status_transcribing">Transcribiendo</string>
+    <string name="status_done">Copiado al portapapeles</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_overlay">Burbuja flotante</string>
+    <string name="action_models">Modelos</string>
+    <string name="tour_title">Bienvenido a VoiceToClipboard</string>
+    <string name="tour_body">Dicta sin conexion con modelos sherpa-onnx o activa Gemini en la nube. Toca el orbe para empezar o habilita la burbuja flotante y el mosaico rapido.</string>
+    <string name="tour_dismiss">Comenzar</string>
+</resources>

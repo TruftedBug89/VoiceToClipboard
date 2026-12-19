@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vtc_accessibility_description">Optional VoiceToClipboard auto-type helper. Only inserts your dictated text into the focused field when you explicitly tap dictate. Never accesses password fields.</string>
+</resources>

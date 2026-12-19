@@ -1,0 +1,155 @@
+name: Android CI and Release
+
+on:
+  push:
+    branches: [main, feat/android-native]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+      - "stt/model-registry.js"
+    tags:
+      - "android-v*"
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+      - "stt/model-registry.js"
+  workflow_dispatch:
+
+# Strict least privilege: read-only token by default across all jobs.
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_VERSION: "8.11.1"
+  # Official Gradle 8.11.1 SHA-256 for reference / manual verification:
+  # f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
+
+jobs:
+  build-and-test:
+    name: Test, Lint, and Build Android APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository (read-only, no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Static security and parity pre-flight
+        run: |
+          set -euo pipefail
+          # Reject hardcoded Google API key literals inside android/
+          if grep -rnE 'AIza[0-9A-Za-z_-]{20,}' android/ ; then
+            echo "::error::Potential hardcoded API key detected in android/"
+            exit 1
+          fi
+          # Reject cleartext http:// URLs in production Kotlin source files
+          if grep -rnE --include='*.kt' 'http://' android/ | grep -v '/test/' ; then
+            echo "::error::Cleartext http:// URL detected in Android production source"
+            exit 1
+          fi
+          # Verify all 11 model SHA-256 hashes match desktop stt/model-registry.js 1:1
+          node -e '
+            const fs = require("fs");
+            const { MODEL_REGISTRY } = require("./stt/model-registry.js");
+            const kt = fs.readFileSync("android/core/domain/src/main/kotlin/com/voicetoclipboard/core/domain/ModelRegistry.kt", "utf8");
+            let errors = 0;
+            for (const [key, m] of Object.entries(MODEL_REGISTRY)) {
+              if (!kt.includes("\"" + key + "\"")) { console.error("Missing key:", key); errors++; }
+              if (!kt.includes("\"" + m.sha256 + "\"")) { console.error("Archive SHA-256 mismatch:", key); errors++; }
+              for (const [fn, fh] of Object.entries(m.fileHashes || {})) {
+                if (!kt.includes("\"" + fh + "\"")) { console.error("File SHA-256 mismatch:", key, fn); errors++; }
+              }
+            }
+            if (errors > 0) process.exit(1);
+            console.log("ModelRegistry SHA-256 parity OK (11 models)");
+          '
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle (official action, no binary wrapper jar)
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Confirm Gradle version
+        run: |
+          set -euo pipefail
+          gradle --version | grep -F "Gradle ${GRADLE_VERSION}"
+
+      - name: Run pure JVM unit tests
+        working-directory: android
+        run: gradle --no-daemon :core:domain:test :core:network:test :core:speech:test
+
+      - name: Run Android Lint
+        working-directory: android
+        run: gradle --no-daemon :app:lintDebug
+
+      - name: Build Debug and Release APKs
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
+
+      - name: Collect APKs and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/debug/*.apk dist-android/
+          cp android/app/build/outputs/apk/release/*.apk dist-android/
+          (cd dist-android && sha256sum *.apk > SHA256SUMS.txt)
+          cat dist-android/SHA256SUMS.txt
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voicetoclipboard-android-apks
+          path: dist-android/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish Android GitHub Release
+    needs: build-and-test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified APK artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: voicetoclipboard-android-apks
+          path: dist-android
+
+      - name: Verify APK SHA-256 checksums before release
+        working-directory: dist-android
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create or update GitHub Release using built-in gh CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          NOTES="Automated Android build from tag ${TAG_NAME}. Verify downloads with SHA256SUMS.txt. Note: app-release-unsigned.apk requires signing before Play Store/production distribution; use app-debug.apk for quick testing."
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" dist-android/* --clobber
+          else
+            gh release create "${TAG_NAME}" dist-android/* --title "VoiceToClipboard Android ${TAG_NAME}" --notes "${NOTES}"
+          fi

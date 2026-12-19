@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="vtc_secure_keys.xml" />
+        <exclude domain="database" path="vtc_history.db" />
+        <exclude domain="database" path="vtc_history.db-wal" />
+        <exclude domain="database" path="vtc_history.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="vtc_secure_keys.xml" />
+        <exclude domain="database" path="vtc_history.db" />
+        <exclude domain="database" path="vtc_history.db-wal" />
+        <exclude domain="database" path="vtc_history.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

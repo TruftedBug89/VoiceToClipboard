@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VoiceToClipboard</string>
+    <string name="tile_label">语音输入</string>
+    <string name="tab_dictate">听写</string>
+    <string name="tab_history">历史</string>
+    <string name="tab_settings">设置</string>
+    <string name="status_idle">点击开始听写</string>
+    <string name="status_recording">正在聆听</string>
+    <string name="status_transcribing">正在转写</string>
+    <string name="status_done">已复制到剪贴板</string>
+    <string name="action_copy">复制</string>
+    <string name="action_retry">重试</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_overlay">悬浮球</string>
+    <string name="action_models">模型</string>
+    <string name="tour_title">欢迎使用 VoiceToClipboard</string>
+    <string name="tour_body">支持 sherpa-onnx 离线模型听写，也可按需开启 Gemini 云端转写。点击麦克风即可开始，或开启悬浮球与快捷磁贴。</string>
+    <string name="tour_dismiss">开始使用</string>
+</resources>
