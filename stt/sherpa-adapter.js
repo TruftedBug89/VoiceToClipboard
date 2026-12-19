@@ -96,7 +96,17 @@ class SherpaAdapter {
  if (!modelPath) throw new Error('Model weights are not downloaded yet.');
 
  const config = recognizerConfig(model, modelPath, langHint);
- const recognizer = await sherpa.OfflineRecognizer.createAsync(config);
+ let loadTimer;
+ const createPromise = sherpa.OfflineRecognizer.createAsync(config);
+ const timeoutPromise = new Promise((_, reject) => {
+ loadTimer = setTimeout(() => reject(new Error('Offline recognizer initialization timed out.')), 60000);
+ });
+ let recognizer;
+ try {
+ recognizer = await Promise.race([createPromise, timeoutPromise]);
+ } finally {
+ clearTimeout(loadTimer);
+ }
  if (!recognizer) throw new Error('Offline recognizer initialization failed.');
  this.loaded = { modelKey, recognizer, modelPath, langHint };
  return this.loaded;

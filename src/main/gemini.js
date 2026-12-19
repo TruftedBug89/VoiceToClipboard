@@ -13,7 +13,7 @@ function isRateLimitError(err) {
  const status = err && (err.status || err.code);
  const msg = (err && (err.message || String(err))) || '';
  return status === 429 || status === 'RESOURCE_EXHAUSTED'
- || /rate.?limit|quota|RESOURCE_EXHAUSTED|429|too many requests|daily/i.test(msg);
+ || /RESOURCE_EXHAUSTED|rate.?limit|too many requests|quota/i.test(msg);
 }
 
 function isAuthError(err) {
@@ -179,6 +179,7 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  break;
  }
  if (error?.status === 404 || error?.status === 400) break;
+ if (/timed out/i.test(error?.message || '')) break;
  if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 400));
  }
  }
@@ -186,7 +187,7 @@ function createGeminiTranscriber({ onFallback = () => {}, onDeliver = () => ({})
  }
 
  if (rateLimited) return { success: false, code: 'RATE_LIMITED', error: 'Gemini quota reached. Try again later.' };
- if (authFailures >= usableKeys.length) {
+ if (authFailures > 0) {
  return { success: false, code: 'AUTH_ERROR', error: 'Gemini rejected the API key. Check your key in Settings.' };
  }
  return { success: false, code: 'NETWORK_ERROR', error: 'Gemini request failed. Check your connection and try again.' };

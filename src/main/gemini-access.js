@@ -7,13 +7,15 @@ function selectSource({ override, environment, legacy }) {
 }
 
 function sourceStatus(config, environment) {
-    const legacy = Boolean(config.apiKey || config.apiKeys?.length);
+    const legacyEntries = Array.isArray(config.apiKeys) ? config.apiKeys : [];
+    const legacyKeys = [...new Set([config.apiKey, ...legacyEntries].filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
+    const legacy = legacyKeys.length > 0;
     const override = Boolean(config.encryptedApiKeys);
     const source = selectSource({ override, environment, legacy });
     return {
         source, hasKey: source !== 'none', hasSaved: override || legacy,
         hasEnvironment: Boolean(environment),
-        count: source === 'none' ? 0 : source === 'config' ? config.apiKeys?.length || 1 : 1
+        count: source === 'none' ? 0 : source === 'config' ? legacyKeys.length : 1
     };
 }
 

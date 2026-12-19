@@ -261,11 +261,33 @@ async function extractArchive(archivePath, destination, archiveType = 'tar', exp
  await new Promise((resolve, reject) => {
  if (abortSignal?.aborted) return reject(new Error('Download cancelled.'));
  const source = fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 });
+ const decomp = bz2();
  const unpack = new tar.Unpack({ cwd: destination, strict: true, filter });
- source.on('error', reject);
- unpack.on('error', reject);
- unpack.on('finish', resolve);
- source.pipe(bz2()).pipe(unpack);
+ let settled = false;
+ const cleanup = () => {
+ if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
+ };
+ const fail = (err) => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ source.destroy();
+ decomp.destroy();
+ unpack.destroy();
+ reject(err);
+ };
+ const onAbort = () => fail(new Error('Download cancelled.'));
+ if (abortSignal) abortSignal.addEventListener('abort', onAbort, { once: true });
+ source.on('error', fail);
+ decomp.on('error', fail);
+ unpack.on('error', fail);
+ unpack.on('finish', () => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ resolve();
+ });
+ source.pipe(decomp).pipe(unpack);
  });
  return;
  }

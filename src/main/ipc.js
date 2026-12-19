@@ -278,9 +278,12 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
 
  logger.info(`[main] transcribe START | engine: gemini | mime: ${request?.mimeType || '?'}`);
  try {
+ const rawAudio = request?.arrayBuffer
+   || (request instanceof ArrayBuffer || ArrayBuffer.isView(request) ? request : null);
+ if (!rawAudio) return { success: false, code: 'BAD_REQUEST', error: 'Missing audio buffer.' };
  const r = await sttService.transcribe({
  engine: 'gemini',
- arrayBuffer: request?.arrayBuffer || request,
+ arrayBuffer: rawAudio,
  mimeType: request?.mimeType || 'audio/webm',
  uiLanguage: uiLang
  });

@@ -63,6 +63,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
 
   ipcMain.handle('live-begin', async (event, options = {}) => {
     if (!isWidget(event)) return { ok: false, code: 'FORBIDDEN' };
+    if (live.activeCount > 0) return { ok: false, code: 'BUSY' };
     const config = loadConfig();
     const engine = VALID_ENGINES.has(options.engine) ? options.engine : config.sttEngine;
     if (engine === 'gemini' && getApiKeys().length === 0) return { ok: false, code: 'NO_API_KEY' };
@@ -91,7 +92,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
 
   ipcMain.on('live-audio', (event, sessionId, pcm, level) => {
     if (!isWidget(event) || !Number.isInteger(sessionId)) return;
-    if (!(pcm instanceof ArrayBuffer) || pcm.byteLength === 0 || pcm.byteLength > MAX_BLOCK_BYTES) return;
+    if (!(pcm instanceof ArrayBuffer) || pcm.byteLength === 0 || pcm.byteLength > MAX_BLOCK_BYTES || pcm.byteLength % 4 !== 0) return;
     if (typeof level !== 'number' || !Number.isFinite(level)) return;
     live.push(sessionId, new Float32Array(pcm), Math.max(0, Math.min(255, level)));
   });

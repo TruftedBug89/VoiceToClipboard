@@ -150,11 +150,17 @@ function createLiveSegmenter({
         } else if (phrase.silenceSamples >= giveUpSamples) {
             closed.push(closePhrase(phrase.speechEnd + trailSamples, 'short'));
         } else if (total - phrase.start >= maxSegmentSamples) {
+            const lastSpokenEnd = phrase.speechEnd;
             const split = closePhrase(quietestCut(), 'max');
             closed.push(split);
-            // Speech may continue right after the cut: the rest reopens from the cut point.
+            // Speech may continue right after the cut: carry over any spoken tail beyond split.end.
             openPhrase(split.end);
-            if (speaking) phrase.speechEnd = total;
+            if (lastSpokenEnd > split.end) {
+                phrase.speechEnd = lastSpokenEnd;
+                phrase.speechSamples = lastSpokenEnd - split.end;
+            } else if (speaking) {
+                phrase.speechEnd = total;
+            }
         }
         return closed;
     }
