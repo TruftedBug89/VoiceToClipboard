@@ -41,7 +41,7 @@ flowchart LR
 | [`src/main/delivery.js`](../src/main/delivery.js) | Output router: clipboard copy, Space-to-paste bubble, toast notification, and autotype/paste injection with Enter simulation. |
 | [`src/main/hygiene.js`](../src/main/hygiene.js) | Startup cleanup for stale model caches, orphaned archives, Electron caches >200MB, and logs >5MB / 7 days. |
 | [`src/main/ipc.js`](../src/main/ipc.js) | Typed IPC handler registration connecting renderer calls to backend services. |
-| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling LocalAgreement-3 previews for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, and final-pass recovery. |
+| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling 260 ms previews with LocalAgreement-4 (`holdTail=2`) for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, and final-pass recovery. |
 | [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`) and widget-only sender validation. |
 | [`src/main/live-target.js`](../src/main/live-target.js) | Focus-locked typing target captured at session start, with password-field blocking via Win32 `GUITHREADINFO`. |
 | [`stt/live-agreement.js`](../stt/live-agreement.js) | Pure LocalAgreement-N stabilizer (`agreeN=3, holdTail=2`), CJK guard, safe punctuation spacing, and mid-session trailing-period deferral. |

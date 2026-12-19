@@ -71,6 +71,16 @@ async function check() {
     await click('#model-dropdown-btn');
     await capture('models');
     assert.equal(await run("document.querySelector('#model-picker').open"), true);
+    // Verify offline model list is strictly sorted smallest -> largest and always shows both size and RAM.
+    const pickerOrder = await run(`(() => {
+        const rows = [...document.querySelectorAll('.model-option')];
+        const sizes = rows.map(r => parseInt(r.querySelector('.picker-size')?.textContent || '0', 10));
+        const hasAllRam = rows.every(r => (r.querySelector('.picker-ram')?.textContent || '').includes('RAM'));
+        const sorted = sizes.every((v, i) => i === 0 || v >= sizes[i - 1]);
+        return { count: rows.length, sizes, sorted, hasAllRam };
+    })()`);
+    assert.equal(pickerOrder.sorted, true, 'Models must be sorted smallest to largest: ' + pickerOrder.sizes);
+    assert.equal(pickerOrder.hasAllRam, true, 'Every model row must show RAM usage');
     await click('[data-filter=es]');
     assert.equal(await run("!!document.querySelector('[data-tier=moonshine]')"), false);
     await run("const q = document.getElementById('picker-query'); q.value = 'Canary'; q.dispatchEvent(new Event('input'))");

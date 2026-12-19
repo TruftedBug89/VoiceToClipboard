@@ -304,6 +304,8 @@
  "models.tier.x-asr": "X-ASR",
  "model.x-asr-zh-en.name": "X-ASR",
  "picker.installed": "已安装",
+ "picker.sortSize": "按大小排序：从小到大",
+ "picker.liveTag": "实时",
  "status.LIVE": "实时",
  "status.LIVE_CLICK_FIELD": "点击文本输入框",
  "status.LIVE_NO_FIELD": "没有输入框",

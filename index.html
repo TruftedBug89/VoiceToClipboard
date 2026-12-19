@@ -46,7 +46,8 @@
 <!-- Minimal Status Indicator -->
 <div aria-atomic="true" aria-live="polite" id="status-badge" role="status">
 <div class="rec-dot" id="status-dot"></div>
-<span class="status-copy"><span id="status-text">REC</span><span id="status-draft"></span></span>
+<div class="live-bars" aria-hidden="true"><span></span><span></span><span></span></div>
+<span class="status-copy"><span id="status-text">REC</span><span id="status-new"></span><span id="status-draft"></span><span class="caption-caret" aria-hidden="true"></span></span>
 </div>
 <!-- Transcribe Again: appears only when the last transcription failed -->
 <button data-i18n="retry.btn" id="retry-btn" title="Transcribe the last recording again with the current engine" type="button">↻ Transcribe Again</button>

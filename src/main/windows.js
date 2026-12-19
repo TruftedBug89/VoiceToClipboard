@@ -156,12 +156,13 @@ function createSettingsWindow() {
     // (any focus flicker, e.g. a native <select> popup, triggers it).
     const settingsTopmost = loadConfig().alwaysOnTop !== false;
     settingsWindow = new BrowserWindow({
+        show: false,
         width: Math.min(800, screen.getPrimaryDisplay().workAreaSize.width),
         height: Math.min(690, screen.getPrimaryDisplay().workAreaSize.height),
         minWidth: 360,
         minHeight: 520,
         frame: false,
-        backgroundColor: '#0e0f14',
+        backgroundColor: '#12141b',
         autoHideMenuBar: true,
         resizable: true,
         alwaysOnTop: settingsTopmost,
@@ -174,19 +175,33 @@ function createSettingsWindow() {
         }
     });
     if (settingsTopmost) settingsWindow.setAlwaysOnTop(true, 'screen-saver');
-    secureWebContents(settingsWindow.webContents);
-    settingsWindow.loadFile(path.join(__dirname, '../../index.html'), { query: { settings: '1' } })
-        .catch(err => logger.warn(`[windows] settings index.html failed to load: ${err && err.message ? err.message : err}`));
-    settingsWindow.on('closed', () => {
+    const win = settingsWindow;
+    let shown = false;
+    const reveal = () => {
+        if (shown || !win || win.isDestroyed()) return;
+        shown = true;
+        win.show();
+        win.focus();
+    };
+    const revealTimer = setTimeout(reveal, 600);
+    win.once('ready-to-show', () => { clearTimeout(revealTimer); reveal(); });
+    secureWebContents(win.webContents);
+    win.loadFile(path.join(__dirname, '../../index.html'), { query: { settings: '1' } })
+        .catch(err => {
+            clearTimeout(revealTimer);
+            logger.warn(`[windows] settings index.html failed to load: ${err && err.message ? err.message : err}`);
+        });
+    win.on('closed', () => {
+        clearTimeout(revealTimer);
         settingsWindow = null;
         ensureWidgetAlwaysOnTop();
     });
-    return settingsWindow;
+    return win;
 }
 
 function showSettingsWindow() {
     const win = createSettingsWindow();
-    if (win) {
+    if (win && !win.webContents.isLoading()) {
         win.show();
         win.focus();
     }

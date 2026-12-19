@@ -17,7 +17,9 @@ window.VTC = window.VTC || {};
     const micContainer = document.getElementById('mic-container');
     const statusBadge = document.getElementById('status-badge');
     const statusText = document.getElementById('status-text');
+    const statusNew = document.getElementById('status-new');
     const statusDraft = document.getElementById('status-draft');
+    let lastRenderedCommitted = '';
 
     // The active capture, a session that is starting, and a session waiting for its final pass.
     let session = null;
@@ -32,18 +34,41 @@ window.VTC = window.VTC || {};
 
     // Dictated words must reach the badge verbatim, so this bypasses the status translator.
     function showBadge(mode, text) {
+        lastRenderedCommitted = '';
+        if (statusNew) { statusNew.textContent = ''; statusNew.classList.remove('pop'); }
         if (statusDraft) statusDraft.textContent = '';
         if (statusText && statusText.textContent !== text) statusText.textContent = text;
         if (!statusBadge) return;
+        statusBadge.style.setProperty('--mic-level', '0');
         statusBadge.classList.remove('busy', 'done', 'dim', 'err', 'caption');
         if (mode) statusBadge.classList.add(mode);
         statusBadge.classList.add('visible');
     }
 
+    function splitFreshTail(prev, next) {
+        if (!prev || !next.startsWith(prev) || next.length <= prev.length) {
+            return { stable: next, fresh: '' };
+        }
+        return { stable: prev.trimEnd(), fresh: next.slice(prev.length).trimStart() };
+    }
+
     function showCaption(mode, committed, draft) {
         const parts = formatCaptionParts(committed, draft, MAX_CAPTION_CHARS);
         if (!parts.committed && !parts.draft) return;
-        if (statusText && statusText.textContent !== parts.committed) statusText.textContent = parts.committed;
+        const { stable, fresh } = splitFreshTail(lastRenderedCommitted, parts.committed);
+        lastRenderedCommitted = parts.committed;
+        if (statusText && statusText.textContent !== stable) statusText.textContent = stable;
+        if (statusNew) {
+            if (fresh) {
+                statusNew.textContent = fresh;
+                statusNew.classList.remove('pop');
+                void statusNew.offsetWidth;
+                statusNew.classList.add('pop');
+            } else if (statusNew.textContent) {
+                statusNew.textContent = '';
+                statusNew.classList.remove('pop');
+            }
+        }
         if (statusDraft && statusDraft.textContent !== parts.draft) statusDraft.textContent = parts.draft;
         if (!statusBadge) return;
         statusBadge.classList.remove('busy', 'done', 'dim', 'err');
@@ -212,6 +237,10 @@ window.VTC = window.VTC || {};
         const smoothed = (vad.smoothedSpeechVolume || 0) * 0.65 + vad.calculateSpeechVolume(capture.meter) * 0.35;
         vad.smoothedSpeechVolume = smoothed;
         capture.level = smoothed;
+        if (statusBadge && statusBadge.classList.contains('caption')) {
+            const norm = Math.min(1, Math.max(0, (smoothed - 6) / 56));
+            statusBadge.style.setProperty('--mic-level', norm.toFixed(2));
+        }
         const config = window.VTC?.settings?.currentSttConfig || {};
         capture.watchdog.feed({
             volume: smoothed,
