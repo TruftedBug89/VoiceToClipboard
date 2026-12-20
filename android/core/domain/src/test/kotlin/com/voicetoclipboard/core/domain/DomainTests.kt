@@ -155,7 +155,7 @@ class DomainTests {
         val mini = ModelRegistry.getModel("mini-multilingual")!!
         assertTrue(ModelRegistry.pickerCoverage(mini).contains("es"))
         assertFalse(ModelRegistry.pickerCoverage(mini).contains("zh"))
-        assertEquals("about 550 MB RAM", ModelRegistry.shortRam("about 550 MB RAM").replace("about", "about"))
+        assertEquals("~550 MB RAM", ModelRegistry.shortRam("about 550 MB RAM"))
         assertEquals(1, ModelRegistry.downloadMiB(ModelRegistry.getModel("mini-multilingual")!!) / 100)
     }
 

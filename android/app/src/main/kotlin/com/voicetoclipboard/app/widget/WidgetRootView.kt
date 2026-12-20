@@ -197,7 +197,6 @@ class WidgetRootView(
             caption.visibility = VISIBLE
         }
         applyIdleAlpha()
-        fadeTo(1f)
     }
 
     fun updateMicLevel(level: Double) {

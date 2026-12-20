@@ -46,8 +46,11 @@ class WidgetSessionRunner(
     }
 
     private suspend fun runStart() {
+        if (container.audioCapture.isCapturing) {
+            listener.onWidgetPhase(WidgetMode.ERROR, "", "", "A recording is already running")
+            return
+        }
         val settings = container.settingsStore.load()
-        if (container.audioCapture.isCapturing) return
         coordinator?.close()
         coordinator = null
         var liveId: Long? = null
@@ -204,12 +207,11 @@ class WidgetSessionRunner(
         pendingJob = null
         val liveId = activeSessionId
         activeSessionId = null
-        coordinator?.let { c ->
-            if (liveId != null) {
-                runCatching { kotlinx.coroutines.runBlocking { c.end(liveId, cancel = true) } }
-            }
-            c.close()
+        runCatching { container.audioCapture.requestStop() }
+        if (liveId != null) {
+            runCatching { kotlinx.coroutines.runBlocking { coordinator?.end(liveId, cancel = true) } }
         }
+        coordinator?.close()
         coordinator = null
         scope.cancel()
     }
