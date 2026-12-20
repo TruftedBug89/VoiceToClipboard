@@ -4,6 +4,10 @@
 
     <application>
         <service
+            android:name=".service.FloatingOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service
             android:name="com.voicetoclipboard.core.clipboard.DictationAccessibilityService"
             tools:node="remove" />
     </application>
