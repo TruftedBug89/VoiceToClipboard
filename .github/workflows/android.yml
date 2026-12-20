@@ -228,6 +228,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           NOTES="Automated, release-signed Android build from tag ${TAG_NAME}. Download VoiceToClipboard-standard-release.apk (recommended, no Accessibility service) or VoiceToClipboard-full-release.apk (adds optional Accessibility auto-type into other Android apps). Verify downloads with SHA256SUMS.txt. The Android app is standalone and does not connect to the Windows desktop app."
