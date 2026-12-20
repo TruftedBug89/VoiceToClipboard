@@ -219,7 +219,7 @@ class WidgetRootView(
     }
 
     private fun handleOrbTouch(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
+        return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragStartRawX = event.rawX
                 dragStartRawY = event.rawY

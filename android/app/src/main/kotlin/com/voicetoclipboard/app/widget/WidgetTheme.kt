@@ -17,20 +17,13 @@ internal fun roundedBg(
     color: Int,
     radiusPx: Float,
     strokeWidth: Int = 0,
-    strokeColor: Int = 0,
-    strokeGradient: GradientDrawable.Orientation? = null,
-    strokeStart: Int = 0,
-    strokeEnd: Int = 0
+    strokeColor: Int = 0
 ): GradientDrawable = GradientDrawable().apply {
     shape = GradientDrawable.RECTANGLE
     setColor(color)
     cornerRadius = radiusPx
     if (strokeWidth > 0) {
-        if (strokeGradient != null) {
-            setStroke(strokeWidth, strokeStart, strokeEnd)
-        } else {
-            setStroke(strokeWidth, strokeColor)
-        }
+        setStroke(strokeWidth, strokeColor)
     }
 }
 

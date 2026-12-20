@@ -83,12 +83,6 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
                 return START_STICKY
             }
             ACTION_SHOW_WIDGET -> {
-                val enabled = runCatching { app.container.settingsStore.load().overlayEnabled }.getOrDefault(true)
-                if (!enabled) {
-                    app.container.overlayRunning.value = false
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
                 if (!ensureForeground()) {
                     app.container.overlayRunning.value = false
                     stopSelf()
@@ -100,12 +94,6 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
             }
             else -> {
                 // START_STICKY restart after process death: bring the widget back.
-                val settings = runCatching { app.container.settingsStore.load() }.getOrNull()
-                if (settings != null && !settings.overlayEnabled) {
-                    app.container.overlayRunning.value = false
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
                 if (!ensureForeground()) {
                     app.container.overlayRunning.value = false
                     stopSelf()

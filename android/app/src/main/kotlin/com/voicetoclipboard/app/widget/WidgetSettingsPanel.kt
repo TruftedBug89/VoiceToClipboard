@@ -65,10 +65,7 @@ class WidgetSettingsPanel(
             color = colors.panelBg,
             radiusPx = context.dpF(16f),
             strokeWidth = context.dp(1),
-            strokeColor = colors.panelLine,
-            strokeGradient = android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-            strokeStart = withAlpha(colors.primary, 0x80),
-            strokeEnd = colors.panelLine
+            strokeColor = withAlpha(colors.primary, 0x66)
         )
         rebuild()
         suppressCallbacks = false
