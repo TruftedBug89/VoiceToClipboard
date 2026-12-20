@@ -12,13 +12,48 @@ android {
         applicationId = "com.voicetoclipboard.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53000
+        versionCode = 53001
         versionName = "5.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword =
+        System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: releaseStorePassword
+    val releaseStoreFile = releaseStorePath?.let { file(it) }?.takeIf { it.isFile }
+    val hasReleaseSigning = releaseStoreFile != null &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile!!
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+            }
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ACCESSIBILITY_AUTOTYPE_AVAILABLE", "false")
+        }
+        create("full") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ACCESSIBILITY_AUTOTYPE_AVAILABLE", "true")
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

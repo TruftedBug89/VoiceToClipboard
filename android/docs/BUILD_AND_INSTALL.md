@@ -26,20 +26,33 @@ Or open `VoiceToClipboard/android/` directly in Android Studio (Ladybug / Meerka
 
 ```bash
 # Run all pure JVM unit tests (fast)
-./gradlew :core:domain:test :core:network:test
+./gradlew :core:domain:test :core:network:test :core:speech:test
 
-# Build debug APK
-./gradlew :app:assembleDebug
+# Build debug APKs for both flavors (standard and full)
+./gradlew :app:assembleStandardDebug :app:assembleFullDebug
 
 # Install on connected device or emulator
-./gradlew :app:installDebug
+./gradlew :app:installStandardDebug
 
-# Build release APK (configure signingConfig first)
-./gradlew :app:assembleRelease
+# Build release APKs (signed when release signing env vars are set)
+./gradlew :app:assembleStandardRelease :app:assembleFullRelease
 
 # Run Android lint
-./gradlew lintDebug
+./gradlew :app:lintStandardDebug :app:lintFullDebug
 ```
+
+## Build Flavors
+
+| Flavor | Accessibility service | Use case |
+| --- | --- | --- |
+| `standard` | Not included | Recommended APK for normal use. Copies results to the clipboard. Play Protect is much less likely to flag it. |
+| `full` | Included (opt-in) | Adds direct auto-type/paste into the focused field of other Android apps after enabling the service in Android Settings. |
+
+Both flavors share the same application ID (`com.voicetoclipboard.app`), so install only one of them on a device.
+
+## Release Signing (GitHub Actions)
+
+CI reads four repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. When all four are present, both release APKs are signed with the same persistent key, verified with `apksigner`, and published on `android-v*` tags. Without those secrets, non-tag builds upload unsigned release APKs and tag builds fail fast. Keep a private backup of the keystore outside the repository: without it, future updates cannot be installed over the existing app without uninstalling first.
 
 On Windows PowerShell, use `.\gradlew.bat` instead of `./gradlew`.
 

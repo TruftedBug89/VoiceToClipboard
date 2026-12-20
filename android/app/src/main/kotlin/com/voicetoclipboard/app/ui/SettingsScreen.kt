@@ -60,6 +60,7 @@ fun SettingsScreen(
     onCalibrate: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    accessibilitySupported: Boolean,
     onCopyDiagnostics: () -> Unit
 ) {
     val palette = LocalVtcPalette.current
@@ -140,7 +141,16 @@ fun SettingsScreen(
             SwitchRow("Press Enter after auto-type", s.pressEnter) { v -> onUpdateSettings { it.copy(pressEnter = v) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onOpenOverlaySettings) { Text("Overlay permission") }
-                OutlinedButton(onClick = onOpenAccessibilitySettings) { Text("Accessibility") }
+                if (accessibilitySupported) {
+                    OutlinedButton(onClick = onOpenAccessibilitySettings) { Text("Accessibility") }
+                }
+            }
+            if (!accessibilitySupported) {
+                Text(
+                    "Standard build: Accessibility auto-type is not included. Results copy to the clipboard so you can paste manually.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textDim
+                )
             }
         }
 

@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
                                 onCalibrate = { viewModel.calibrateNoiseFloor() },
                                 onOpenOverlaySettings = ::openOverlaySettings,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                                accessibilitySupported = BuildConfig.ACCESSIBILITY_AUTOTYPE_AVAILABLE,
                                 onCopyDiagnostics = {
                                     scope.launch { viewModel.copyDiagnosticsReport() }
                                 }

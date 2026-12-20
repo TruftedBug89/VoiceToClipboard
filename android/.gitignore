@@ -6,5 +6,8 @@ local.properties
 .idea/
 *.keystore
 *.jks
+*.p12
+.signing/
+keystore.properties
 captures/
 .cxx/

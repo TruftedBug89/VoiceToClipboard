@@ -97,20 +97,95 @@ jobs:
 
       - name: Run Android Lint
         working-directory: android
-        run: gradle --no-daemon --stacktrace :app:lintDebug
+        run: gradle --no-daemon --stacktrace :app:lintStandardDebug :app:lintFullDebug
 
-      - name: Build Debug and Release APKs
+      - name: Decode release signing keystore (when configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Release signing secrets are required for tag builds"
+              exit 1
+            fi
+            echo "::notice::Release signing secrets not configured; release APKs will be unsigned"
+            exit 0
+          fi
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "::error::Incomplete release signing secrets. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/vtc-release.p12"
+          echo "ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/vtc-release.p12" >> "${GITHUB_ENV}"
+
+      - name: Build Debug and Release APKs for both flavors
         working-directory: android
-        run: gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon --stacktrace :app:assembleStandardDebug :app:assembleFullDebug :app:assembleStandardRelease :app:assembleFullRelease
 
-      - name: Collect APKs and generate SHA256SUMS.txt
+      - name: Collect Release APKs and generate SHA256SUMS.txt
         run: |
           set -euo pipefail
           mkdir -p dist-android
-          cp android/app/build/outputs/apk/debug/*.apk dist-android/
-          cp android/app/build/outputs/apk/release/*.apk dist-android/
+          for flavor in standard full; do
+            signed="android/app/build/outputs/apk/${flavor}/release/app-${flavor}-release.apk"
+            unsigned="android/app/build/outputs/apk/${flavor}/release/app-${flavor}-release-unsigned.apk"
+            if [ -f "$signed" ]; then
+              cp "$signed" "dist-android/VoiceToClipboard-${flavor}-release.apk"
+            elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Signed release APK missing for flavor ${flavor} on tag build"
+              exit 1
+            else
+              cp "$unsigned" "dist-android/VoiceToClipboard-${flavor}-release-unsigned.apk"
+              echo "::warning::${flavor} release APK is unsigned because release signing secrets are not configured"
+            fi
+          done
           (cd dist-android && sha256sum *.apk > SHA256SUMS.txt)
           cat dist-android/SHA256SUMS.txt
+
+      - name: Verify release APK signatures
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools"
+            exit 1
+          fi
+          shopt -s nullglob
+          signed_apks=(dist-android/*-release.apk)
+          if [ ${#signed_apks[@]} -eq 0 ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::No signed release APK present on tag build"
+              exit 1
+            fi
+            echo "No signed release APKs to verify on this non-tag build"
+            exit 0
+          fi
+          first_cert=""
+          for apk in "${signed_apks[@]}"; do
+            "$APKSIGNER" verify --verbose "$apk" >/dev/null
+            cert_output="$("$APKSIGNER" verify --print-certs "$apk")"
+            cert="$(printf '%s\n' "$cert_output" | grep -m1 'SHA-256 digest' | tr -d ' ' || true)"
+            if [ -z "$cert" ]; then
+              echo "::error::Unable to read signing certificate for $apk"
+              exit 1
+            fi
+            if [ -z "$first_cert" ]; then
+              first_cert="$cert"
+            elif [ "$cert" != "$first_cert" ]; then
+              echo "::error::Signing certificate mismatch for $apk"
+              exit 1
+            fi
+            echo "Verified signature: $apk"
+          done
 
       - name: Upload Android APK artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,6 +215,14 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
+          if ls *.apk 2>/dev/null | grep -q 'unsigned'; then
+            echo "::error::Release artifacts must be signed, not unsigned"
+            exit 1
+          fi
+          if [ "$(ls *.apk 2>/dev/null | wc -l)" -ne 2 ]; then
+            echo "::error::Expected exactly two signed release APKs (standard and full)"
+            exit 1
+          fi
 
       - name: Create or update GitHub Release using built-in gh CLI
         env:
@@ -147,7 +230,7 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          NOTES="Automated Android build from tag ${TAG_NAME}. Verify downloads with SHA256SUMS.txt. Note: app-release-unsigned.apk requires signing before Play Store/production distribution; use app-debug.apk for quick testing."
+          NOTES="Automated, release-signed Android build from tag ${TAG_NAME}. Download VoiceToClipboard-standard-release.apk (recommended, no Accessibility service) or VoiceToClipboard-full-release.apk (adds optional Accessibility auto-type into other Android apps). Verify downloads with SHA256SUMS.txt. The Android app is standalone and does not connect to the Windows desktop app."
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
             gh release upload "${TAG_NAME}" dist-android/* --clobber
           else

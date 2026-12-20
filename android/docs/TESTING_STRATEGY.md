@@ -33,3 +33,4 @@
 On the current Windows workstation, Java 25 is installed, while the Android SDK (`ANDROID_HOME`, `adb`, `gradle`) is not installed. Therefore:
 - Desktop baseline verification (`node scripts/run-tests.js`) passed `137 / 137`.
 - Android Gradle compilation and unit test execution require JDK 17 or 21 plus the Android SDK Command-Line Tools (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`). See `BUILD_AND_INSTALL.md`.
+- GitHub Actions builds, lints, and unit-tests both flavors (`standard` and `full`), verifies release signatures with `apksigner` when signing secrets are configured, and publishes signed release APKs on `android-v*` tags.
