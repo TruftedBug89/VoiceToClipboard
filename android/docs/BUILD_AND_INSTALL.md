@@ -62,7 +62,9 @@ On Windows PowerShell, use `.\gradlew.bat` instead of `./gradlew`.
 | --- | --- | --- |
 | `RECORD_AUDIO` | Capture microphone audio on explicit user tap | Required for dictation |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MICROPHONE` | Keep recording alive safely with visible notification | Required on Android 14+ |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | Keep the persistent floating widget available over other apps without recording | Required on Android 14+ for the widget |
 | `POST_NOTIFICATIONS` | Ongoing recording notification and paste toast actions | Optional (recommended on Android 13+) |
-| `SYSTEM_ALERT_WINDOW` | Draggable floating widget bubble over other apps | Optional (overlay mode) |
+| `SYSTEM_ALERT_WINDOW` | Persistent draggable floating widget over other apps | Required for the widget |
+| `RECEIVE_BOOT_COMPLETED` | Restore the widget after reboot when enabled | Optional (widget restore) |
 | `INTERNET` | Opt-in Gemini API calls and downloading offline model archives | Optional (not needed after model download in offline mode) |
 | `BIND_ACCESSIBILITY_SERVICE` | Optional auto-type/paste directly into the focused input field | Strictly opt-in by user in Android Accessibility settings |

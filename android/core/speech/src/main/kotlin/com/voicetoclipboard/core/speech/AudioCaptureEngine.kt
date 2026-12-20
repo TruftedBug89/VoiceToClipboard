@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class AudioCaptureEngine(
     private val sampleRate: Int = WavEncoder.SAMPLE_RATE_16K,
@@ -26,6 +27,7 @@ class AudioCaptureEngine(
     private val pcmAccumulatorLock = Any()
     private val maxAccumulatorBytes = WavEncoder.MAX_AUDIO_SECONDS * sampleRate * 2
     private var pcmAccumulator = ByteArrayOutputStream()
+    private val generation = AtomicLong(0L)
 
     @Volatile
     var lastRecordedPcm: FloatArray? = null
@@ -39,6 +41,7 @@ class AudioCaptureEngine(
         onError: (String) -> Unit
     ): Boolean {
         if (!capturing.compareAndSet(false, true)) return false
+        val myGeneration = generation.incrementAndGet()
 
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -92,8 +95,9 @@ class AudioCaptureEngine(
             val shortBuf = ShortArray(blockSamples)
             val byteBuf = ByteBuffer.allocate(blockSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
             try {
-                while (isActive && capturing.get()) {
+                while (isActive && capturing.get() && generation.get() == myGeneration) {
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
+                    if (generation.get() != myGeneration) break
                     if (read > 0) {
                         val floats = FloatArray(read)
                         byteBuf.clear()
@@ -118,8 +122,10 @@ class AudioCaptureEngine(
             } finally {
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
-                audioRecord = null
-                capturing.set(false)
+                if (generation.get() == myGeneration) {
+                    audioRecord = null
+                    capturing.set(false)
+                }
             }
         }
         return true
@@ -141,12 +147,14 @@ class AudioCaptureEngine(
 
     fun requestStop() {
         capturing.set(false)
+        generation.incrementAndGet()
         recordJob?.cancel()
         runCatching { audioRecord?.stop() }
     }
 
     suspend fun cancel() {
         capturing.set(false)
+        generation.incrementAndGet()
         recordJob?.join()
         recordJob = null
         synchronized(pcmAccumulatorLock) { pcmAccumulator = ByteArrayOutputStream() }

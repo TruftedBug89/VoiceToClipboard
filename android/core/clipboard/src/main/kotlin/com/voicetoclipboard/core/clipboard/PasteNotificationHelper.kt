@@ -33,6 +33,7 @@ class PasteNotificationHelper(private val context: Context) {
         }
         mgr.createNotificationChannel(recChannel)
         mgr.createNotificationChannel(resultChannel)
+        ensureWidgetChannel()
     }
 
     fun buildRecordingNotification(
@@ -88,13 +89,65 @@ class PasteNotificationHelper(private val context: Context) {
         }
     }
 
+    fun buildWidgetNotification(
+        title: String,
+        subtitle: String,
+        stopIntent: Intent,
+        openAppIntent: Intent
+    ): Notification {
+        ensureChannels()
+        val hidePending = PendingIntent.getService(
+            context,
+            REQ_HIDE_WIDGET,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openPending = PendingIntent.getActivity(
+            context,
+            REQ_OPEN,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_WIDGET)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Hide widget", hidePending)
+            .build()
+    }
+
+    private fun ensureWidgetChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val mgr = manager ?: return
+        val channel = NotificationChannel(
+            CHANNEL_WIDGET,
+            "Floating Widget",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps the draggable floating mic widget available over other apps"
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+        }
+        mgr.createNotificationChannel(channel)
+    }
+
     companion object {
         const val CHANNEL_RECORDING = "vtc_recording"
         const val CHANNEL_RESULTS = "vtc_results"
+        const val CHANNEL_WIDGET = "vtc_widget"
         const val NOTIF_RECORDING_ID = 4101
         const val NOTIF_RESULT_ID = 4102
+        const val NOTIF_WIDGET_ID = 4103
         private const val REQ_STOP = 1001
         private const val REQ_OPEN = 1002
         private const val REQ_RESULT = 1003
+        private const val REQ_HIDE_WIDGET = 1004
     }
 }

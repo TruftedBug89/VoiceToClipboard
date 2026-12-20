@@ -13,7 +13,7 @@
 | Networking | OkHttp | `4.12.0` | Low-overhead HTTP/2 client for Gemini REST API and resumable HTTPS model downloads |
 | Serialization | kotlinx.serialization JSON | `1.8.0` | Fast, reflection-free JSON parsing for Gemini API payloads and exports |
 | Offline Speech | `sherpa-onnx` Android (AAR pluggable) | Adapter ready | Exact model parity with desktop's 11 verified INT8 archives |
-| Background Work | Foreground Service (`microphone`) + Quick Settings Tile | Platform API | Complies with Android 14+ foreground service type restrictions |
+| Background Work | Foreground Service (`specialUse` for the persistent widget) + Quick Settings Tile + Boot receiver | Platform API | Complies with Android 14+ foreground service type restrictions |
 | Testing | JUnit 4 + Kotlin Test + Coroutines Test | `4.13.2` / `1.10.1` | Fast deterministic JVM unit tests for `core:domain` and `core:network` |
 | Build System | Gradle Kotlin DSL + Version Catalog | AGP `8.8.2` | Independent build, reproducible versions, single-command test/build |
 

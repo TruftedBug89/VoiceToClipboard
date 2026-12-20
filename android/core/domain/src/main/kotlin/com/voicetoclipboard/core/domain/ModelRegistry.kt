@@ -40,7 +40,7 @@ object ModelRegistry {
             expectedFiles = listOf("encoder_model.ort", "decoder_model_merged.ort", "tokens.txt"),
             downloadBytes = 29_858_559L,
             sha256 = "9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d",
-            ramEstimate = "about 150 MB RAM",
+            ramEstimate = "~120 MB RAM",
             sourceUrl = "https://github.com/moonshine-ai/moonshine",
             license = "Moonshine AI - MIT",
             fast = true,
@@ -79,7 +79,7 @@ object ModelRegistry {
             ),
             downloadBytes = 136_396_739L,
             sha256 = "5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224",
-            ramEstimate = "about 250 MB RAM",
+            ramEstimate = "~320 MB RAM",
             sourceUrl = "https://github.com/Gilgamesh-J/X-ASR",
             license = "X-ASR - Apache-2.0",
             fast = true
@@ -95,7 +95,7 @@ object ModelRegistry {
             expectedFiles = listOf("encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"),
             downloadBytes = 153_692_328L,
             sha256 = "7a38ed8b13f014ad632b09ff8d22e0c6f1359dd046af9235d281dfae841b9ab9",
-            ramEstimate = "about 320 MB RAM",
+            ramEstimate = "~380 MB RAM",
             sourceUrl = "https://huggingface.co/nvidia/canary-180m-flash",
             license = "NVIDIA - CC BY 4.0",
             phraseLimit = 20
@@ -159,7 +159,7 @@ object ModelRegistry {
             expectedFiles = listOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
             downloadBytes = 487_211_443L,
             sha256 = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-            ramEstimate = "about 1 GB RAM",
+            ramEstimate = "~1 GB RAM",
             sourceUrl = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
             license = "NVIDIA - CC BY 4.0"
         ),
@@ -174,7 +174,7 @@ object ModelRegistry {
             expectedFiles = listOf("model.int8.onnx", "tokens.txt"),
             downloadBytes = 520_516_278L,
             sha256 = "1da8b737ecc5e29f36759a4460c754863e7c919a4ba325aea187331fbfc83274",
-            ramEstimate = "about 1.1 GB RAM",
+            ramEstimate = "~1.1 GB RAM",
             sourceUrl = "https://github.com/FireRedTeam/FireRedASR",
             license = "FireRedASR model license",
             mirrorBase = "https://huggingface.co/csukuangfj2/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/resolve/main",
@@ -200,7 +200,7 @@ object ModelRegistry {
             ),
             downloadBytes = 559_668_201L,
             sha256 = "c79f486d5a042af4c1ab7b53e481422fa7692a02a5f3bc8985e2c984439d1c41",
-            ramEstimate = "about 1.1 GB RAM",
+            ramEstimate = "~1.2 GB RAM",
             sourceUrl = "https://huggingface.co/Reson8/Rumble-2-Flash",
             license = "Reson8 - Apache-2.0",
             phraseLimit = 20
@@ -269,11 +269,46 @@ object ModelRegistry {
         else -> "auto"
     }
 
+    // Mirrors desktop model-picker coverage: only the three dictation languages are filtered.
+    private val pickerCoverageByTier = mapOf(
+        "moonshine" to listOf("en"),
+        "tiny" to listOf("en"),
+        "mini" to listOf("en", "es"),
+        "parakeet" to listOf("en", "es"),
+        "canary" to listOf("en", "es"),
+        "zh-light" to listOf("zh", "en"),
+        "zh-big" to listOf("zh", "en"),
+        "x-asr" to listOf("zh", "en")
+    )
+
+    fun pickerCoverage(model: LocalModelSpec): List<String> =
+        pickerCoverageByTier[model.tier] ?: listOf("en", "es", "zh")
+
+    fun fitSummary(tier: String): String = when (tier) {
+        "moonshine" -> "Short English notes \u00b7 smallest download"
+        "tiny" -> "English only \u00b7 low memory use"
+        "mini" -> "English, Spanish and 8 more \u00b7 automatic"
+        "parakeet" -> "25 European languages \u00b7 punctuation"
+        "canary" -> "English, Spanish, French or German \u00b7 punctuation"
+        "x-asr" -> "Chinese and English \u00b7 punctuation"
+        "zh-light" -> "Mandarin, Cantonese, English, Japanese and Korean"
+        "zh-big" -> "Mandarin dictation with English terms"
+        "rumble" -> "Automatic language detection \u00b7 experimental"
+        "light" -> "Choose the spoken language \u00b7 punctuation"
+        "big" -> "Larger Whisper model \u00b7 selectable language"
+        else -> ""
+    }
+
+    fun shortRam(value: String): String =
+        value.trim().replace(Regex("^about\\s+", RegexOption.IGNORE_CASE), "~")
+
+    fun downloadMiB(model: LocalModelSpec): Int =
+        kotlin.math.round(model.downloadBytes / 1048576.0).toInt()
+
+    // Desktop c852af0: always order strictly by download size, smallest to largest.
     fun sortForPicker(selectedKey: String, installedKeys: Set<String>): List<LocalModelSpec> =
         models.sortedWith(
-            compareByDescending<LocalModelSpec> { it.key == selectedKey }
-                .thenByDescending { it.recommended }
-                .thenByDescending { it.key in installedKeys }
-                .thenBy { it.downloadBytes }
+            compareBy<LocalModelSpec> { it.downloadBytes }
+                .thenBy { it.name.lowercase() }
         )
 }

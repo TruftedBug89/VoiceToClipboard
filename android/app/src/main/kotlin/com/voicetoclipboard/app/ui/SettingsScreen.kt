@@ -61,6 +61,7 @@ fun SettingsScreen(
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     accessibilitySupported: Boolean,
+    onSetOverlayEnabled: (Boolean) -> Unit,
     onCopyDiagnostics: () -> Unit
 ) {
     val palette = LocalVtcPalette.current
@@ -88,6 +89,18 @@ fun SettingsScreen(
             }
             SwitchRow("Live dictation (rolling LA-3)", s.liveDictation) { v -> onUpdateSettings { it.copy(liveDictation = v) } }
             SwitchRow("Eco mode (unload after decode)", s.ecoMode) { v -> onUpdateSettings { it.copy(ecoMode = v) } }
+        }
+
+        SectionCard("Floating Widget") {
+            SwitchRow("Show floating widget over other apps", s.overlayEnabled) { v -> onSetOverlayEnabled(v) }
+            Text(
+                "Drag the mic orb anywhere. Tap it to dictate; tap the gear chip for tiny quick settings. Its position is saved.",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textDim
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenOverlaySettings) { Text("Overlay permission") }
+            }
         }
 
         SectionCard("Gemini Cloud API") {
@@ -140,7 +153,6 @@ fun SettingsScreen(
             SwitchRow("Always copy to clipboard", s.alwaysCopyToClipboard) { v -> onUpdateSettings { it.copy(alwaysCopyToClipboard = v) } }
             SwitchRow("Press Enter after auto-type", s.pressEnter) { v -> onUpdateSettings { it.copy(pressEnter = v) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpenOverlaySettings) { Text("Overlay permission") }
                 if (accessibilitySupported) {
                     OutlinedButton(onClick = onOpenAccessibilitySettings) { Text("Accessibility") }
                 }

@@ -51,6 +51,7 @@ fun MainScreen(
     onEngineChange: (SttEngine) -> Unit,
     onOpenModels: () -> Unit,
     onToggleOverlay: () -> Unit,
+    overlayRunning: Boolean,
     onDismissTour: () -> Unit
 ) {
     val palette = LocalVtcPalette.current
@@ -206,7 +207,7 @@ fun MainScreen(
             )
             AssistChip(
                 onClick = onToggleOverlay,
-                label = { Text("Floating bubble") },
+                label = { Text(if (overlayRunning) "Widget: on" else "Widget: off") },
                 leadingIcon = { Icon(Icons.Filled.Layers, contentDescription = null) }
             )
         }
@@ -219,7 +220,7 @@ fun MainScreen(
             text = {
                 Text(
                     "Dictate locally offline with sherpa-onnx models or opt in to Gemini cloud transcription. " +
-                        "Tap the mic orb to start, or enable the floating bubble and Quick Settings tile to dictate over any app."
+                        "Tap the mic orb to start, or use the floating Widget button and Quick Settings tile to dictate over any app."
                 )
             },
             confirmButton = {

@@ -140,4 +140,56 @@ class DomainTests {
         )
         assertEquals("the lazy dog", out)
     }
+
+    @Test
+    fun modelPickerSortsStrictlyByDownloadSizeAndUsesDesktopCoverage() {
+        val sorted = ModelRegistry.sortForPicker(selectedKey = "big-multilingual", installedKeys = setOf("mini-multilingual"))
+        assertEquals(11, sorted.size)
+        for (i in 0 until sorted.lastIndex) {
+            assertTrue(
+                "Expected size order at $i: ${sorted[i].key} (${sorted[i].downloadBytes}) <= ${sorted[i + 1].key}",
+                sorted[i].downloadBytes <= sorted[i + 1].downloadBytes
+            )
+        }
+        assertEquals("moonshine-en", sorted.first().key)
+        val mini = ModelRegistry.getModel("mini-multilingual")!!
+        assertTrue(ModelRegistry.pickerCoverage(mini).contains("es"))
+        assertFalse(ModelRegistry.pickerCoverage(mini).contains("zh"))
+        assertEquals("about 550 MB RAM", ModelRegistry.shortRam("about 550 MB RAM").replace("about", "about"))
+        assertEquals(1, ModelRegistry.downloadMiB(ModelRegistry.getModel("mini-multilingual")!!) / 100)
+    }
+
+    @Test
+    fun liveCaptionFormatterMatchesDesktopWordTailAndSplit() {
+        val short = LiveCaptionFormatter.format("Hello world", "there")
+        assertEquals("Hello world", short.committed)
+        assertEquals("there", short.draft)
+
+        val longCommitted = (1..30).joinToString(" ") { "word$it" }
+        val parts = LiveCaptionFormatter.format(longCommitted, "tail draft", maxChars = 40)
+        assertTrue(parts.committed.startsWith("\u2026"))
+        assertEquals("tail draft", parts.draft)
+        assertTrue(parts.committed.length + 1 + parts.draft.length <= 40)
+
+        val split = LiveCaptionFormatter.splitFreshTail("Hello", "Hello world")
+        assertEquals("Hello", split.stable)
+        assertEquals("world", split.fresh)
+        val reset = LiveCaptionFormatter.splitFreshTail("Hello", "Other text")
+        assertEquals("Other text", reset.stable)
+        assertEquals("", reset.fresh)
+    }
+
+    @Test
+    fun widgetSettingsClampAndDefault() {
+        val defaults = SttConfigValidator.normalize(AppSettings(), systemRamGb = 8)
+        assertTrue(defaults.overlayEnabled)
+        assertEquals(-1f, defaults.widgetX, 0.0001f)
+        assertEquals(0.32f, defaults.widgetY, 0.0001f)
+        val clamped = SttConfigValidator.normalize(
+            AppSettings(widgetX = 2.5f, widgetY = -3f),
+            systemRamGb = 8
+        )
+        assertEquals(1f, clamped.widgetX, 0.0001f)
+        assertEquals(0f, clamped.widgetY, 0.0001f)
+    }
 }

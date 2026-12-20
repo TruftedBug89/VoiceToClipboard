@@ -15,48 +15,53 @@ data class VtcPalette(
     val background: Color,
     val surface: Color,
     val border: Color,
-    val textMain: Color = Color(0xFFF5F5F7),
-    val textDim: Color = Color(0xFFA0A0AB),
-    val success: Color = Color(0xFF10B981),
+    val textMain: Color = Color(0xFFF3F4FA),
+    val textDim: Color = Color(0xFFB1B6C6),
+    val success: Color = Color(0xFF4ADE80),
     val warning: Color = Color(0xFFF59E0B),
-    val error: Color = Color(0xFFEF4444)
+    val error: Color = Color(0xFFFF5468)
 )
 
 object VtcPalettes {
+    // Desktop settings surface tokens (styles/settings.css c852af0).
+    private val desktopBg = Color(0xFF12141B)
+    private val desktopSurface = Color(0xFF1B1E27)
+    private val desktopLine = Color(0xFF30333E)
+
     val Crimson = VtcPalette(
         style = WidgetStyle.CRIMSON,
         primary = Color(0xFFE63946),
-        primaryHover = Color(0xFFFF5A67),
-        background = Color(0xFF0E0B10),
-        surface = Color(0xFF1A141D),
-        border = Color(0x33FF8FA3)
+        primaryHover = Color(0xFFFF4D4D),
+        background = desktopBg,
+        surface = desktopSurface,
+        border = desktopLine
     )
 
     val Ocean = VtcPalette(
         style = WidgetStyle.OCEAN,
         primary = Color(0xFF0EA5E9),
         primaryHover = Color(0xFF38BDF8),
-        background = Color(0xFF04121E),
-        surface = Color(0xFF061826),
-        border = Color(0x2E7DC8FF)
+        background = desktopBg,
+        surface = desktopSurface,
+        border = desktopLine
     )
 
     val Aurora = VtcPalette(
         style = WidgetStyle.AURORA,
         primary = Color(0xFFA855F7),
         primaryHover = Color(0xFFC084FC),
-        background = Color(0xFF10071C),
-        surface = Color(0xFF180C28),
-        border = Color(0x2EC084FC)
+        background = desktopBg,
+        surface = desktopSurface,
+        border = desktopLine
     )
 
     val Terminal = VtcPalette(
         style = WidgetStyle.TERMINAL,
         primary = Color(0xFF00FF66),
         primaryHover = Color(0xFF55FF99),
-        background = Color(0xFF030D07),
-        surface = Color(0xFF05140A),
-        border = Color(0x5900FF66)
+        background = desktopBg,
+        surface = desktopSurface,
+        border = desktopLine
     )
 
     fun forStyle(style: WidgetStyle): VtcPalette = when (style) {

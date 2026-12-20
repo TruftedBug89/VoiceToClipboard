@@ -1,9 +1,7 @@
 package com.voicetoclipboard.app.service
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.Tile
@@ -24,11 +22,7 @@ class DictationTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val hasMic = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic && Settings.canDrawOverlays(this)) {
+        if (Settings.canDrawOverlays(this)) {
             val toggle = Intent(this, FloatingOverlayService::class.java).apply {
                 action = FloatingOverlayService.ACTION_TOGGLE_RECORD
             }

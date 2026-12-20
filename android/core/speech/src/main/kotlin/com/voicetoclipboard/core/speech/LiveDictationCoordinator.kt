@@ -1,6 +1,7 @@
 package com.voicetoclipboard.core.speech
 
 import com.voicetoclipboard.core.domain.AppSettings
+import com.voicetoclipboard.core.domain.LiveCaptionFormatter
 import com.voicetoclipboard.core.domain.ErrorSanitizer
 import com.voicetoclipboard.core.domain.LiveSessionSummary
 import com.voicetoclipboard.core.domain.LiveSegmenter
@@ -34,7 +35,8 @@ private data class LiveTuning(
     val rollIntervalMs: Int,
     val minRollMs: Int,
     val agreeN: Int,
-    val holdTail: Int
+    val holdTail: Int,
+    val rollThrottle: Double
 )
 
 class LiveDictationCoordinator(
@@ -226,7 +228,10 @@ class LiveDictationCoordinator(
         session.rollCalls++
         val result = safeTranscribe(session, samples)
         val elapsedMs = System.currentTimeMillis() - t0
-        val nextIntervalMs = maxOf(session.tuning.rollIntervalMs.toLong(), elapsedMs * 3L)
+        val nextIntervalMs = maxOf(
+            session.tuning.rollIntervalMs.toLong(),
+            (elapsedMs * session.tuning.rollThrottle).toLong()
+        )
         session.nextRollSample = maxOf(session.nextRollSample, end + (nextIntervalMs * SAMPLE_RATE / 1000L).toInt())
 
         if (session.cancelled || session.ending || gen != session.phraseGen || session.finalPending > 0) return
@@ -238,8 +243,12 @@ class LiveDictationCoordinator(
         session.draft = update.draft
         if (update.stableAppend.isNotEmpty()) {
             acceptPiece(session, update.stableAppend, isSentenceEnd = false, isFinalPhrase = false)
-        } else if (update.draft != session.lastDraftSent) {
-            session.lastDraftSent = update.draft
+            return
+        }
+        val parts = LiveCaptionFormatter.format(session.text, session.draft)
+        val captionKey = parts.committed + "\u0000" + parts.draft
+        if (captionKey != session.lastDraftSent) {
+            session.lastDraftSent = captionKey
             notify(session, LiveUpdateKind.PREVIEW)
         }
     }
@@ -402,7 +411,8 @@ class LiveDictationCoordinator(
         private const val SAMPLE_RATE = 16_000
         private const val MIN_CHUNK_SAMPLES = 2_400
         private const val GEMINI_MAX_INCREMENTAL = 4
-        private val LOCAL_TUNING = LiveTuning(1500, 160, 4000, 12000, 450, 450, 3, 2)
-        private val GEMINI_TUNING = LiveTuning(1500, 900, 6000, 20000, 0, 0, 3, 2)
+        // Mirrors desktop stt/live-tuning.js: LA-3 + holdTail=2, 180 ms rolling previews.
+        private val LOCAL_TUNING = LiveTuning(1500, 160, 4000, 12000, 180, 220, 3, 2, 1.5)
+        private val GEMINI_TUNING = LiveTuning(1500, 900, 6000, 20000, 0, 0, 3, 2, 2.5)
     }
 }

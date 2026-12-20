@@ -176,3 +176,52 @@ class PhraseAgreement(
         return i
     }
 }
+
+data class CaptionParts(val committed: String, val draft: String)
+data class CaptionSplit(val stable: String, val fresh: String)
+
+/**
+ * Exact port of the desktop live caption HUD formatter (c852af0 src/renderer/live.js):
+ * trims committed text from the left on a word boundary and keeps unstable draft words italic.
+ */
+object LiveCaptionFormatter {
+    const val MAX_CAPTION_CHARS = 78
+    private val whitespaceRegex = Regex("\\s+")
+
+    fun wordTail(text: String, maxChars: Int): String {
+        val clean = text.replace(whitespaceRegex, " ").trim()
+        if (clean.length <= maxChars) return clean
+        val raw = clean.takeLast(maxChars)
+        val firstSpace = raw.indexOf(' ')
+        val minimumTail = minOf(12, (maxChars * 0.45).toInt())
+        val trimmed = if (firstSpace != -1 && raw.length - firstSpace - 1 >= minimumTail) {
+            raw.substring(firstSpace + 1)
+        } else {
+            raw
+        }
+        return "\u2026$trimmed"
+    }
+
+    fun format(
+        committed: String,
+        draft: String,
+        maxChars: Int = MAX_CAPTION_CHARS
+    ): CaptionParts {
+        val c = committed.replace(whitespaceRegex, " ").trim()
+        val d = draft.replace(whitespaceRegex, " ").trim()
+        if (c.isEmpty() && d.isEmpty()) return CaptionParts("", "")
+        val total = c.length + (if (c.isNotEmpty() && d.isNotEmpty()) 1 else 0) + d.length
+        if (total <= maxChars) return CaptionParts(c, d)
+        if (d.length >= maxChars) return CaptionParts("", wordTail(d, maxChars))
+        val budget = maxChars - d.length - (if (d.isNotEmpty()) 1 else 0)
+        if (budget < 8) return CaptionParts("", d)
+        return CaptionParts(wordTail(c, budget), d)
+    }
+
+    fun splitFreshTail(previous: String, next: String): CaptionSplit {
+        if (previous.isEmpty() || !next.startsWith(previous) || next.length <= previous.length) {
+            return CaptionSplit(next, "")
+        }
+        return CaptionSplit(previous.trimEnd(), next.substring(previous.length).trimStart())
+    }
+}

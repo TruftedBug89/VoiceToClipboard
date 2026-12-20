@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleStartIntent(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsState()
@@ -101,29 +102,16 @@ class MainActivity : ComponentActivity() {
             }
 
             fun toggleOverlay() {
-                val hasMic = ContextCompat.checkSelfPermission(
-                    this@MainActivity,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!hasMic) {
-                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    return
-                }
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    openOverlaySettings()
-                    return
-                }
-                val intent = Intent(this@MainActivity, FloatingOverlayService::class.java).apply {
-                    action = if (overlayRunning) {
-                        FloatingOverlayService.ACTION_STOP_SERVICE
-                    } else {
-                        FloatingOverlayService.ACTION_START_OVERLAY
-                    }
-                }
                 if (overlayRunning) {
-                    startService(intent)
+                    viewModel.updateSettings { it.copy(overlayEnabled = false) }
+                    stopOverlayService()
                 } else {
-                    runCatching { ContextCompat.startForegroundService(this@MainActivity, intent) }
+                    if (!Settings.canDrawOverlays(this@MainActivity)) {
+                        openOverlaySettings()
+                        return
+                    }
+                    viewModel.updateSettings { it.copy(overlayEnabled = true) }
+                    startOverlayService()
                 }
             }
 
@@ -163,6 +151,7 @@ class MainActivity : ComponentActivity() {
                                 onEngineChange = { engine -> viewModel.updateSettings { it.copy(sttEngine = engine) } },
                                 onOpenModels = { viewModel.openModelPicker(true) },
                                 onToggleOverlay = ::toggleOverlay,
+                                overlayRunning = overlayRunning,
                                 onDismissTour = { viewModel.updateSettings { it.copy(firstRunDone = true) } }
                             )
                             1 -> HistoryScreen(
@@ -188,6 +177,20 @@ class MainActivity : ComponentActivity() {
                                 onOpenOverlaySettings = ::openOverlaySettings,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings,
                                 accessibilitySupported = BuildConfig.ACCESSIBILITY_AUTOTYPE_AVAILABLE,
+                                onSetOverlayEnabled = { enabled ->
+                                    if (enabled) {
+                                        if (!Settings.canDrawOverlays(this@MainActivity)) {
+                                            viewModel.updateSettings { it.copy(overlayEnabled = true) }
+                                            openOverlaySettings()
+                                        } else {
+                                            viewModel.updateSettings { it.copy(overlayEnabled = true) }
+                                            startOverlayService()
+                                        }
+                                    } else {
+                                        viewModel.updateSettings { it.copy(overlayEnabled = false) }
+                                        stopOverlayService()
+                                    }
+                                },
                                 onCopyDiagnostics = {
                                     scope.launch { viewModel.copyDiagnosticsReport() }
                                 }
@@ -201,6 +204,7 @@ class MainActivity : ComponentActivity() {
                         selectedKey = state.settings.localModelKey,
                         installedKeys = state.installedModelKeys,
                         downloadState = state.downloadState,
+                        recommendedKey = state.recommendedModelKey,
                         onSelect = { spec ->
                             viewModel.updateSettings { it.copy(localTier = spec.tier) }
                             viewModel.openModelPicker(false)
@@ -215,6 +219,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleStartIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val app = application as VoiceApp
+        if (!Settings.canDrawOverlays(this)) return
+        lifecycleScope.launch {
+            val enabled = runCatching { app.container.settingsStore.load().overlayEnabled }.getOrDefault(true)
+            if (enabled && Settings.canDrawOverlays(this@MainActivity)) startOverlayService()
+        }
+    }
+
+    private fun handleStartIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_MODEL_PICKER, false) == true) {
+            viewModel.openModelPicker(true)
+            intent.removeExtra(EXTRA_OPEN_MODEL_PICKER)
+        }
+    }
+
+    private fun startOverlayService() {
+        if (!Settings.canDrawOverlays(this)) return
+        val intent = Intent(this, FloatingOverlayService::class.java).apply {
+            action = FloatingOverlayService.ACTION_SHOW_WIDGET
+        }
+        runCatching { ContextCompat.startForegroundService(this, intent) }
+    }
+
+    private fun stopOverlayService() {
+        val intent = Intent(this, FloatingOverlayService::class.java).apply {
+            action = FloatingOverlayService.ACTION_STOP_SERVICE
+        }
+        runCatching { startService(intent) }
+    }
+
     private fun openOverlaySettings() {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -225,5 +267,9 @@ class MainActivity : ComponentActivity() {
 
     private fun openAccessibilitySettings() {
         runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_MODEL_PICKER = "com.voicetoclipboard.extra.OPEN_MODEL_PICKER"
     }
 }

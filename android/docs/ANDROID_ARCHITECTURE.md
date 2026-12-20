@@ -27,8 +27,8 @@ VoiceToClipboard/
     core/data/         DataStore settings, Android Keystore secret storage, Room history DB, recordings store, JSON/CSV/TXT exporter
     core/network/      OkHttp Gemini REST client (Transcribe 1 Interactions + generateContent), failover ladder, 24h cooldowns, HTTPS model downloader
     core/speech/       AudioRecord 16 kHz capture, streaming downsampler, VAD RMS meter, WAV encoder, sherpa-onnx offline adapter & model cache
-    core/clipboard/    ClipboardManager delivery, floating paste bubble/toast notification, optional Accessibility auto-type service
-    app/               Jetpack Compose UI, themes (Crimson/Ocean/Aurora/Terminal), floating overlay foreground service, Quick Settings tile, DI wiring
+    core/clipboard/    ClipboardManager delivery, paste bubble/toast notification, optional Accessibility auto-type service
+    app/               Jetpack Compose UI, themes (Crimson/Ocean/Aurora/Terminal), persistent floating widget service with compact quick settings, Quick Settings tile, DI wiring
 ```
 
 ## Module Dependency Graph
@@ -60,7 +60,7 @@ flowchart TD
 3. No grab-bag utility files; every file has a single domain responsibility.
 4. Security boundary: API keys are stored encrypted with Android Keystore via `KeystoreSecretStore`, never logged, never returned to UI state, and redacted in `ErrorSanitizer` and diagnostics exports.
 5. Local-first: all 11 offline speech models, settings, history, recordings, and clipboard operations work with zero network access. Gemini cloud transcription is strictly opt-in.
-6. Explicit user intent: audio recording starts only on explicit tap, Quick Settings tile tap, or notification action. An ongoing microphone foreground service notification is always visible while capturing.
+6. Explicit user intent: audio recording starts only on explicit tap (main orb, floating widget orb, Quick Settings tile, or notification action). The persistent widget runs a low-importance `specialUse` foreground notification; while capturing, the notification reflects the active recording.
 
 ## Desktop to Android Mapping
 
@@ -76,6 +76,6 @@ flowchart TD
 | `stt/sherpa-adapter.js` | `core:speech` `SherpaOfflineEngine` (pluggable `LocalSpeechEngine` interface) |
 | `src/renderer/live.js` + `live-worklet.js` | `core:speech` `AudioCaptureEngine` (`AudioRecord` on IO dispatcher) |
 | `stt/live-segmenter.js` + `live-agreement.js` | `core:domain` `LiveSegmenter` + `PhraseAgreement` (1:1 port) |
-| `src/main/delivery.js` + `bubble.html` | `core:clipboard` `OutputDeliveryRouter` + overlay paste bubble / notification |
-| `src/main/windows.js` + `tray.js` | `app` `FloatingOverlayService` (`TYPE_APPLICATION_OVERLAY` + foreground notification) + `DictationTileService` |
+| `src/main/delivery.js` + `bubble.html` | `core:clipboard` `OutputDeliveryRouter` + paste bubble / notification |
+| `src/main/windows.js` + `tray.js` + `caret-mic.js` | `app` `FloatingOverlayService` (`TYPE_APPLICATION_OVERLAY`, persistent `specialUse` foreground, draggable themed orb, live caption HUD, compact quick settings, saved anchor) + `DictationTileService` + `BootReceiver` + `app/widget/*` views |
 | `src/renderer/visualizer.js` | `app` Jetpack Compose `Canvas` visualizer (Crimson, Ocean, Aurora, Terminal) |

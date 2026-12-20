@@ -38,4 +38,67 @@ class SpeechTests {
         assertEquals(NoiseEnvironment.NORMAL, result.environment)
         assertTrue(result.recommendedThreshold in 2..100)
     }
+
+    @Test
+    fun liveCoordinatorRunsEndToEndWithFakeEngine() = kotlinx.coroutines.runBlocking {
+        val fake = object : LocalSpeechEngine {
+            override val isRuntimeAvailable: Boolean = true
+
+            override suspend fun prepareRecording(modelKey: String, languageHint: String) = Unit
+
+            override suspend fun transcribe(
+                modelKey: String,
+                pcm: FloatArray,
+                sampleRate: Int,
+                languageHint: String,
+                ecoMode: Boolean
+            ): com.voicetoclipboard.core.domain.TranscriptionResult =
+                com.voicetoclipboard.core.domain.TranscriptionResult(
+                    success = true,
+                    text = "hello world this is a test",
+                    model = "moonshine-en"
+                )
+
+            override suspend fun unloadAll() = Unit
+        }
+        val events = java.util.Collections.synchronizedList(
+            mutableListOf<com.voicetoclipboard.core.domain.LiveUpdateEvent>()
+        )
+        val copied = mutableListOf<String>()
+        val saved = mutableListOf<ByteArray>()
+        val coordinator = LiveDictationCoordinator(
+            localEngine = fake,
+            geminiTranscribe = { _, _ -> com.voicetoclipboard.core.domain.TranscriptionResult(false) },
+            settingsProvider = {
+                com.voicetoclipboard.core.domain.AppSettings(
+                    sttEngine = com.voicetoclipboard.core.domain.SttEngine.LOCAL,
+                    localTier = "moonshine",
+                    ecoMode = false,
+                    historyEnabled = true,
+                    saveRecordings = true
+                )
+            },
+            onUpdate = { events.add(it) },
+            typeIntoFocused = { _, _ -> false },
+            isTargetFocused = { false },
+            copyToClipboard = { copied.add(it) },
+            onDeliverFallback = { copied.add(it) },
+            onSaveRecording = { wav ->
+                saved.add(wav)
+                "recording.wav"
+            },
+            onAppendHistory = { _, _, _, _, _, _ -> }
+        )
+        val id = coordinator.begin()
+        assertTrue(coordinator.push(id, FloatArray(1600) { 0.1f }, 40.0))
+        repeat(8) { coordinator.push(id, FloatArray(1600) { 0.1f }, 40.0) }
+        repeat(25) { coordinator.push(id, FloatArray(1600) { 0.0f }, 1.0) }
+        val summary = coordinator.end(id)
+        assertTrue("expected success but got ${summary.error}", summary.success)
+        assertTrue(summary.text.isNotBlank())
+        assertTrue(copied.isNotEmpty())
+        assertTrue(saved.isNotEmpty())
+        assertTrue(events.isNotEmpty())
+        coordinator.close()
+    }
 }

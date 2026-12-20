@@ -51,7 +51,8 @@ data class MainUiState(
     val isCalibrating: Boolean = false,
     val calibrationFeedback: String? = null,
     val historyQuery: String = "",
-    val showModelPicker: Boolean = false
+    val showModelPicker: Boolean = false,
+    val recommendedModelKey: String = "mini-multilingual"
 )
 
 class DictationViewModel(application: Application) : AndroidViewModel(application) {
@@ -90,11 +91,29 @@ class DictationViewModel(application: Application) : AndroidViewModel(applicatio
                 ModelRegistry.models.filter { container.modelDownloads.isInstalled(it) }.map { it.key }.toSet()
             }
             val keyCount = withContext(Dispatchers.IO) { container.secretStore.getKeyCount() }
-            _ui.update { it.copy(installedModelKeys = installed, hasApiKey = keyCount > 0, apiKeyCount = keyCount) }
+            val uiLanguageCode = withContext(Dispatchers.IO) { container.settingsStore.load().uiLanguage.code }
+            val recommendedKey = ModelRegistry.getModelKeyForTier(
+                ModelRegistry.recommendedTierForRam(container.systemRamGb, uiLanguageCode)
+            )
+            _ui.update {
+                it.copy(
+                    installedModelKeys = installed,
+                    hasApiKey = keyCount > 0,
+                    apiKeyCount = keyCount,
+                    recommendedModelKey = recommendedKey
+                )
+            }
         }
         viewModelScope.launch {
             container.settingsStore.settingsFlow.collect { settings ->
-                _ui.update { it.copy(settings = settings) }
+                _ui.update {
+                    it.copy(
+                        settings = settings,
+                        recommendedModelKey = ModelRegistry.getModelKeyForTier(
+                            ModelRegistry.recommendedTierForRam(container.systemRamGb, settings.uiLanguage.code)
+                        )
+                    )
+                }
             }
         }
         viewModelScope.launch {

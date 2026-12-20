@@ -98,6 +98,11 @@ data class AppSettings(
     val widgetStyle: WidgetStyle = WidgetStyle.CRIMSON,
     val uiLanguage: UiLanguage = UiLanguage.EN,
     val firstRunDone: Boolean = false,
+    // Persistent floating widget (Android equivalent of the desktop draggable widget).
+    val overlayEnabled: Boolean = true,
+    // Normalized overlay anchor (0..1 of screen width/height). Negative X means "use default".
+    val widgetX: Float = -1f,
+    val widgetY: Float = 0.32f,
     val modelCooldowns: Map<String, Long> = emptyMap(),
     val keyCooldowns: Map<String, Long> = emptyMap()
 ) {
@@ -133,6 +138,12 @@ object SttConfigValidator {
     fun clampPasteKey(value: String?): String =
         if (!value.isNullOrEmpty() && value.length <= 12) value else " "
 
+    fun clampWidgetX(value: Float): Float =
+        if (value.isFinite() && value >= 0f) value.coerceIn(0f, 1f) else -1f
+
+    fun clampWidgetY(value: Float): Float =
+        if (value.isFinite()) value.coerceIn(0f, 1f) else 0.32f
+
     fun validateSpeechLanguage(tier: String, value: String?): String {
         val supported = when (tier) {
             "canary" -> listOf("en", "es", "de", "fr")
@@ -157,7 +168,9 @@ object SttConfigValidator {
             autoStopSeconds = clampAutoStopSeconds(settings.autoStopSeconds),
             silenceThreshold = clampSilenceThreshold(settings.silenceThreshold),
             historyLimit = clampHistoryLimit(settings.historyLimit),
-            idleOpacity = clampIdleOpacity(settings.idleOpacity)
+            idleOpacity = clampIdleOpacity(settings.idleOpacity),
+            widgetX = clampWidgetX(settings.widgetX),
+            widgetY = clampWidgetY(settings.widgetY)
         )
     }
 }

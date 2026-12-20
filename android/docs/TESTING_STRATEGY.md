@@ -8,7 +8,7 @@
 | Unit (Network) | `core:network` | `./gradlew :core:network:test` | `GeminiTranscriber` failover ladder, `429`/`401`/`404`/timeout/retry, `store: false` request payload, HTTPS-only download rejection |
 | Unit (Data) | `core:data` | `./gradlew :core:data:test` | History filtering, CSV formula-injection neutralization, JSON/TXT export |
 | Instrumentation / UI | `app` | `./gradlew :app:connectedAndroidTest` | Permissions, Compose settings navigation, model picker search/filter, theme switching, first-run tour |
-| Manual Device QA | `app` | Physical Android 8-15 device | Foreground mic service, floating overlay drag & idle fade, Quick Settings tile, screen rotation, process death, offline airplane mode |
+| Manual Device QA | `app` | Physical Android 8-15 device | Persistent widget drag & saved anchor, compact quick settings, live caption HUD, idle fade, Quick Settings tile, screen rotation, process death, reboot restore, offline airplane mode |
 
 ## Required Verification Scenarios
 
@@ -21,9 +21,9 @@
 7. Switching between Local and Gemini preserves each engine's preferred model and settings.
 8. App backgrounded or screen locked during active recording continues via foreground microphone service.
 9. App resumed restores exact state and theme without duplicate audio streams or leaks.
-10. Device reboot clears transient runtime state; Quick Settings tile and settings persist.
+10. Device reboot clears transient runtime state; the floating widget is restored when `overlayEnabled` is true and overlay permission is granted; Quick Settings tile and settings persist.
 11. Clipboard delivery works in all modes when `alwaysCopyToClipboard = true`.
-12. Floating overlay drag, idle fade opacity (10% to 90%), and edge clamping work on phones and tablets.
+12. Floating widget drag, saved anchor position, idle fade opacity (10% to 90%), compact quick settings (engine/model/output/theme), and edge clamping work on phones and tablets.
 13. Gemini 429 cooldown moves to the next model and persists across app restarts.
 14. Missing local model disables false "ready" states and routes to the Model Picker.
 15. Long recording (up to 15 min cap) splits cleanly at quiet boundaries without OOM.

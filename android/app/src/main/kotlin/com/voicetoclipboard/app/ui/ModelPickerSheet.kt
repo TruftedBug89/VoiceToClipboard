@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
@@ -49,6 +48,7 @@ fun ModelPickerSheet(
     selectedKey: String,
     installedKeys: Set<String>,
     downloadState: DownloadState,
+    recommendedKey: String,
     onSelect: (LocalModelSpec) -> Unit,
     onDownload: (LocalModelSpec) -> Unit,
     onCancelDownload: () -> Unit,
@@ -59,32 +59,37 @@ fun ModelPickerSheet(
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
 
-    val models = remember(selectedKey, installedKeys, query, filter) {
+    val models = remember(selectedKey, installedKeys, query, filter, recommendedKey) {
+        // Desktop c852af0: always strictly smallest download to largest, never reordered by selection.
         val sorted = ModelRegistry.sortForPicker(selectedKey, installedKeys)
         sorted.filter { spec ->
+            val coverage = ModelRegistry.pickerCoverage(spec)
             val matchesFilter = when (filter) {
                 "installed" -> spec.key in installedKeys
-                "en", "es", "zh" -> filter in spec.languages
+                "en", "es", "zh" -> filter in coverage
                 else -> true
             }
             val q = query.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
-                spec.name.lowercase().contains(q) ||
-                spec.description.lowercase().contains(q) ||
-                spec.languages.any { it.contains(q) }
-            matchesFilter && matchesQuery
+            val haystack = buildList {
+                add(spec.name)
+                add(ModelRegistry.fitSummary(spec.tier))
+                add(spec.description)
+                add(ModelRegistry.shortRam(spec.ramEstimate))
+                addAll(coverage)
+            }.joinToString(" ").lowercase()
+            matchesFilter && (q.isEmpty() || haystack.contains(q))
         }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.surface) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("Offline Speech Models", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Choose an offline model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                placeholder = { Text("Search models or languages") },
+                placeholder = { Text("Search by model or feature") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -95,15 +100,26 @@ fun ModelPickerSheet(
                         FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label) })
                     }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (models.isEmpty()) {
+                    "No matches. Try another filter."
+                } else {
+                    "Models shown \u00b7 ${models.size} \u00b7 Sorted by size: smallest to largest"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textDim
+            )
+            Spacer(Modifier.height(8.dp))
 
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(models, key = { it.key }) { spec ->
                     val isInstalled = spec.key in installedKeys
                     val isSelected = spec.key == selectedKey
+                    val isRecommended = spec.key == recommendedKey
                     val isBusy = (downloadState as? DownloadState.Downloading)?.modelKey == spec.key ||
                         (downloadState as? DownloadState.Verifying)?.modelKey == spec.key ||
                         (downloadState as? DownloadState.Extracting)?.modelKey == spec.key
@@ -120,17 +136,48 @@ fun ModelPickerSheet(
                             )
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(spec.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${spec.downloadSizeMib} | ${spec.ramEstimate}",
+                                        spec.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isSelected) {
+                                            Text(
+                                                "\u2713",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.primaryHover,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (isInstalled) Chip("Installed", palette.success)
+                                        if (isRecommended) Chip("Recommended", palette.primaryHover)
+                                        if (spec.fast) Chip("Live", palette.primary)
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        ModelRegistry.fitSummary(spec.tier),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = palette.textDim
                                     )
                                 }
-                                if (isSelected) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = palette.primaryHover)
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        "${ModelRegistry.downloadMiB(spec)} MiB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textMain,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        ModelRegistry.shortRam(spec.ramEstimate),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textDim
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
@@ -179,5 +226,21 @@ fun ModelPickerSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Chip(label: String, color: androidx.compose.ui.graphics.Color) {
+    Surface(
+        shape = RoundedCornerShape(5.dp),
+        color = color.copy(alpha = 0.16f)
+    ) {
+        Text(
+            text = label,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
