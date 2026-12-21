@@ -33,6 +33,7 @@ class WidgetRootView(
         fun onDragStart()
         fun onDragProgress(dx: Int, dy: Int)
         fun onDragEnd()
+        fun onLayoutChanged()
         fun onUpdateSettings(transform: (AppSettings) -> AppSettings)
     }
 
@@ -139,7 +140,7 @@ class WidgetRootView(
         } else {
             callbacks.onCloseCompactSettings()
         }
-        callbacks.onDragEnd() // request window resize to wrap content
+        callbacks.onLayoutChanged()
         fadeTo(1f)
     }
 
@@ -147,7 +148,7 @@ class WidgetRootView(
         if (!settingsOpen) return
         settingsOpen = false
         settingsPanel.visibility = GONE
-        callbacks.onDragEnd()
+        callbacks.onLayoutChanged()
         applyIdleAlpha()
     }
 

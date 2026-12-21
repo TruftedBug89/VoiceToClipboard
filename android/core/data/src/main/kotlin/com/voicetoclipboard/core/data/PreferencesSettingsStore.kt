@@ -42,6 +42,10 @@ class PreferencesSettingsStore(
             updated = SttConfigValidator.normalize(transform(current), systemRamGb)
             prefs[settingsKey] = json.encodeToString(updated)
         }
+        context.getSharedPreferences(BOOT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OVERLAY_ENABLED, updated.overlayEnabled)
+            .apply()
         return updated
     }
 
@@ -61,5 +65,14 @@ class PreferencesSettingsStore(
             AppSettings(uiLanguage = locale),
             systemRamGb
         )
+    }
+
+    companion object {
+        private const val BOOT_PREFS_NAME = "vtc_boot_flags"
+        private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+
+        fun isOverlayEnabledSync(context: Context): Boolean =
+            context.getSharedPreferences(BOOT_PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_OVERLAY_ENABLED, true)
     }
 }

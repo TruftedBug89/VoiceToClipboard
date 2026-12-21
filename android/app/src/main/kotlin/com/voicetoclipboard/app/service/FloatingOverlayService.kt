@@ -8,12 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -27,11 +24,12 @@ import com.voicetoclipboard.core.clipboard.PasteNotificationHelper
 import com.voicetoclipboard.core.domain.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 /**
  * Persistent floating widget service. Shows the draggable themed mic widget over all apps,
@@ -49,6 +47,9 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     private var currentSettings = AppSettings()
     private var recordingActive = false
     private var visible = false
+    private var attaching = false
+    private var dragging = false
+    private var settingsCollectJob: Job? = null
     private var screenChangeReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -135,13 +136,29 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
             openAppIntent = openIntent
         )
         return runCatching {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val baseType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
                 0
             }
+            val hasMic = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val fullType = if (recordingActive && hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                baseType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                baseType
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceCompat.startForeground(this, PasteNotificationHelper.NOTIF_WIDGET_ID, notif, type)
+                val upgraded = runCatching {
+                    ServiceCompat.startForeground(this, PasteNotificationHelper.NOTIF_WIDGET_ID, notif, fullType)
+                }
+                if (upgraded.isFailure && fullType != baseType) {
+                    ServiceCompat.startForeground(this, PasteNotificationHelper.NOTIF_WIDGET_ID, notif, baseType)
+                } else {
+                    upgraded.getOrThrow()
+                }
             } else {
                 startForeground(PasteNotificationHelper.NOTIF_WIDGET_ID, notif)
             }
@@ -153,93 +170,68 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     }
 
     private fun showWidget() {
-        if (visible) return
+        if (visible || attaching) return
         val wm = windowManager ?: return
         if (!Settings.canDrawOverlays(this)) return
+        attaching = true
         val app = application as VoiceApp
 
         serviceScope.launch {
-            val settings = runCatching { app.container.settingsStore.load() }.getOrNull() ?: AppSettings()
-            currentSettings = settings
-            val view = WidgetRootView(this@FloatingOverlayService, callbacks)
-            root = view
-            view.bindSettings(settings)
-
-            val lp = buildLayoutParams(settings)
-            val added = runCatching {
-                wm.addView(view, lp)
-                true
-            }.getOrElse { err ->
-                app.container.logger.error("overlay", "Failed to attach floating widget", err)
-                false
+            try {
+                val settings = runCatching { app.container.settingsStore.load() }.getOrNull() ?: AppSettings()
+                currentSettings = settings
+                if (!settings.overlayEnabled && !recordingActive) {
+                    stopSelf()
+                    return@launch
+                }
+                val view = WidgetRootView(this@FloatingOverlayService, callbacks)
+                root = view
+                view.bindSettings(settings)
+                if (currentMode != WidgetMode.IDLE) {
+                    view.setMode(currentMode, lastText, lastDraft, lastError)
+                }
+                val lp = OverlayWindowPositioner.createParams(resources, settings)
+                val added = runCatching { wm.addView(view, lp); true }.getOrElse { err ->
+                    app.container.logger.error("overlay", "Failed to attach floating widget", err)
+                    false
+                }
+                if (!added) {
+                    root = null
+                    return@launch
+                }
+                params = lp
+                visible = true
+                lastPersistedNormX = settings.widgetX
+                lastPersistedNormY = settings.widgetY
+                collectSettings()
+            } finally {
+                attaching = false
             }
-            if (!added) {
-                root = null
-                return@launch
-            }
-            params = lp
-            visible = true
-            collectSettings()
         }
     }
 
     private fun collectSettings() {
+        if (settingsCollectJob?.isActive == true) return
         val app = application as VoiceApp
-        serviceScope.launch {
+        settingsCollectJob = serviceScope.launch {
             app.container.settingsStore.settingsFlow.collectLatest { next ->
                 currentSettings = next
                 val lp = params
                 val view = root
                 if (next.overlayEnabled) {
-                    if (!visible) showWidget()
+                    if (!visible && !attaching) showWidget()
                     if (lp != null && view != null) {
                         view.bindSettings(next)
-                        applyPositionFromSettings(next, lp, view)
+                        val selfPosEcho = abs(next.widgetX - lastPersistedNormX) < 0.002f &&
+                            abs(next.widgetY - lastPersistedNormY) < 0.002f
+                        if (!dragging && !selfPosEcho) {
+                            OverlayWindowPositioner.applyNormalized(resources, next, lp, view, windowManager)
+                        }
                     }
                 } else if (!recordingActive) {
                     stopSelf()
                 }
             }
-        }
-    }
-
-    private fun buildLayoutParams(settings: AppSettings): WindowManager.LayoutParams {
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            val metrics = resources.displayMetrics
-            val width = metrics.widthPixels
-            val height = metrics.heightPixels
-            x = if (settings.widgetX < 0f) 16 else (settings.widgetX * maxOf(width - 160, 1)).roundToInt()
-            y = (settings.widgetY * maxOf(height - 160, 1)).roundToInt()
-        }
-    }
-
-    private fun applyPositionFromSettings(
-        settings: AppSettings,
-        lp: WindowManager.LayoutParams,
-        view: WidgetRootView
-    ) {
-        val metrics = resources.displayMetrics
-        val targetX = if (settings.widgetX < 0f) 16 else (settings.widgetX * maxOf(metrics.widthPixels - 160, 1)).roundToInt()
-        val targetY = (settings.widgetY * maxOf(metrics.heightPixels - 160, 1)).roundToInt()
-        if (lp.x != targetX || lp.y != targetY) {
-            lp.x = targetX
-            lp.y = targetY
-            runCatching { windowManager?.updateViewLayout(view, lp) }
         }
     }
 
@@ -301,12 +293,18 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
 
         override fun onDragStart() {
             val lp = params ?: return
+            dragging = true
             dragOriginX = lp.x
             dragOriginY = lp.y
         }
 
         override fun onDragEnd() {
+            dragging = false
             submitPosition()
+            root?.post { resizeToFit() }
+        }
+
+        override fun onLayoutChanged() {
             root?.post { resizeToFit() }
         }
 
@@ -324,6 +322,8 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     private var dragOriginY = 0
     private var lastSavedX = -1
     private var lastSavedY = -1
+    private var lastPersistedNormX = -1f
+    private var lastPersistedNormY = 0.32f
     private var lastText = ""
     private var lastDraft = ""
     private var lastError: String? = null
@@ -331,21 +331,12 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     private fun submitPosition() {
         val lp = params ?: return
         val view = root ?: return
-        val metrics = resources.displayMetrics
-        val width = maxOf(view.width, 1)
-        val height = maxOf(view.height, 1)
-        val maxX = (metrics.widthPixels - width).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - height).coerceAtLeast(0)
-        lp.x = lp.x.coerceIn(0, maxX)
-        lp.y = lp.y.coerceIn(0, maxY)
-        runCatching { windowManager?.updateViewLayout(view, lp) }
-        val denomX = maxOf(metrics.widthPixels - width, 1)
-        val denomY = maxOf(metrics.heightPixels - height, 1)
-        val normX = (lp.x.toFloat() / denomX).coerceIn(0f, 1f)
-        val normY = (lp.y.toFloat() / denomY).coerceIn(0f, 1f)
+        val (normX, normY) = OverlayWindowPositioner.clampAndNormalize(resources, lp, view, windowManager)
         if (lp.x == lastSavedX && lp.y == lastSavedY) return
         lastSavedX = lp.x
         lastSavedY = lp.y
+        lastPersistedNormX = normX
+        lastPersistedNormY = normY
         val app = application as VoiceApp
         serviceScope.launch {
             runCatching {
@@ -357,17 +348,7 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     private fun resizeToFit() {
         val view = root ?: return
         val lp = params ?: return
-        val metrics = resources.displayMetrics
-        val widthSpec = View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.AT_MOST)
-        val heightSpec = View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST)
-        view.measure(widthSpec, heightSpec)
-        val newWidth = maxOf(view.measuredWidth, 1)
-        val newHeight = maxOf(view.measuredHeight, 1)
-        lp.width = newWidth
-        lp.height = newHeight
-        lp.x = lp.x.coerceAtMost((metrics.widthPixels - newWidth).coerceAtLeast(0))
-        lp.y = lp.y.coerceAtMost((metrics.heightPixels - newHeight).coerceAtLeast(0))
-        runCatching { windowManager?.updateViewLayout(view, lp) }
+        OverlayWindowPositioner.wrapAndClamp(resources, lp, view, windowManager)
     }
 
     private fun toggleCapture() {
@@ -430,6 +411,9 @@ class FloatingOverlayService : Service(), WidgetSessionListener {
     }
 
     private fun hideWidget() {
+        settingsCollectJob?.cancel()
+        settingsCollectJob = null
+        attaching = false
         val view = root ?: return
         runCatching { windowManager?.removeView(view) }
         root = null

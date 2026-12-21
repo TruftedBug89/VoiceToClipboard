@@ -12,8 +12,8 @@ android {
         applicationId = "com.voicetoclipboard.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53002
-        versionName = "5.3.1"
+        versionCode = 53003
+        versionName = "5.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

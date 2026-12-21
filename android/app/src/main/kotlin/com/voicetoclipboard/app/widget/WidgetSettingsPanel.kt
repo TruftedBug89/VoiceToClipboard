@@ -126,7 +126,13 @@ class WidgetSettingsPanel(
         }
         val outputRow = context.horizontalLayout()
         OutputMode.entries.forEachIndexed { index, mode ->
-            val chip = chip(mode.wire.take(4).replaceFirstChar { it.uppercase() }, settings.outputMode == mode) {
+            val label = when (mode) {
+                OutputMode.CLIPBOARD -> "Copy"
+                OutputMode.AUTOTYPE -> "Type"
+                OutputMode.BUBBLE -> "Bubble"
+                OutputMode.TOAST -> "Toast"
+            }
+            val chip = chip(label, settings.outputMode == mode) {
                 callbacks.onUpdateSettings { it.copy(outputMode = mode) }
             }
             outputRow.addView(chip, chipParams(if (index == 0) 0 else context.dp(4), weight = 1f))
@@ -204,15 +210,19 @@ class WidgetSettingsPanel(
         val slider = android.widget.SeekBar(context).apply {
             max = 80
             progress = (((settings.idleOpacity - 0.1f) / 0.8f) * 80f).roundToInt().coerceIn(0, 80)
+            var pendingOpacity = settings.idleOpacity
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
                     if (!fromUser || suppressCallbacks) return
-                    val opacity = 0.1f + (value / 80f) * 0.8f
-                    opacityValue?.text = "${(opacity * 100).roundToInt()}%"
-                    callbacks.onUpdateSettings { it.copy(idleOpacity = opacity) }
+                    pendingOpacity = 0.1f + (value / 80f) * 0.8f
+                    opacityValue?.text = "${(pendingOpacity * 100f).roundToInt()}%"
                 }
                 override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                    if (suppressCallbacks) return
+                    val commit = pendingOpacity
+                    callbacks.onUpdateSettings { it.copy(idleOpacity = commit) }
+                }
             })
         }
         content.addView(slider, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))

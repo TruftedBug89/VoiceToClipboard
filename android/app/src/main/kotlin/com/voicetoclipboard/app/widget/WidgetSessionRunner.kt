@@ -77,7 +77,7 @@ class WidgetSessionRunner(
             },
             onError = { err ->
                 container.logger.error("widget", err)
-                scope.launch { failSession(err) }
+                if (!stopping) scope.launch { failSession(err) }
             }
         )
         if (!ok) {
@@ -86,6 +86,14 @@ class WidgetSessionRunner(
                 runCatching { localCoordinator?.end(liveId, cancel = true) }
             }
             listener.onWidgetPhase(WidgetMode.ERROR, "", "", "Microphone unavailable")
+            return
+        }
+        if (stopping) {
+            runCatching { container.audioCapture.cancel() }
+            if (liveId != null) {
+                activeSessionId = null
+                runCatching { localCoordinator?.end(liveId, cancel = true) }
+            }
             return
         }
         if (settings.playFinishSound) container.soundCues.playStart()
@@ -207,12 +215,17 @@ class WidgetSessionRunner(
         pendingJob = null
         val liveId = activeSessionId
         activeSessionId = null
-        runCatching { container.audioCapture.requestStop() }
-        if (liveId != null) {
-            runCatching { kotlinx.coroutines.runBlocking { coordinator?.end(liveId, cancel = true) } }
-        }
-        coordinator?.close()
+        val activeCoordinator = coordinator
         coordinator = null
+        runCatching { container.audioCapture.requestStop() }
+        if (liveId != null && activeCoordinator != null) {
+            app.container.appScope.launch {
+                runCatching { activeCoordinator.end(liveId, cancel = true) }
+                activeCoordinator.close()
+            }
+        } else {
+            activeCoordinator?.close()
+        }
         scope.cancel()
     }
 }
