@@ -115,8 +115,6 @@ function registerIpcHandlers({ sttService, updateTray = () => {}, caretMic = nul
  });
 
  // ─── Opt-in GitHub Releases Updater ─────────────────────────────────────
- const isAppWindow = (event) => [windows.mainWindow, windows.settingsWindow]
-   .some(w => w && !w.isDestroyed() && w.webContents === event.sender);
  const isSettingsWindow = (event) => !!windows.settingsWindow && !windows.settingsWindow.isDestroyed() &&
    windows.settingsWindow.webContents === event.sender;
 

@@ -5,6 +5,14 @@
 const fs = require('fs');
 const path = require('path');
 
+// Electron patches `fs` to treat `.asar` files as virtual directories, which causes
+// recursive copies of the install folder to fail with "Invalid package ... app.asar".
+// Use `original-fs` inside Electron so archives are measured and copied as plain files.
+let rawFs = fs;
+if (process.versions && process.versions.electron) {
+  try { rawFs = require('original-fs'); } catch { rawFs = fs; }
+}
+
 const UPDATE_STATE_FILE = 'update-state.json';
 const CONFIG_BACKUP_SUFFIX = '.pre-update.bak';
 const MIN_FREE_SPACE_BUFFER_BYTES = 250 * 1024 * 1024;
@@ -39,13 +47,13 @@ function writeUpdateState(userDataPath, state) {
  * @param {string} dirPath
  * @returns {number}
  */
-function directoryBytesSync(dirPath) {
+function directoryBytesSync(dirPath, fsImpl = rawFs) {
   let total = 0;
   try {
-    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    for (const entry of fsImpl.readdirSync(dirPath, { withFileTypes: true })) {
       const full = path.join(dirPath, entry.name);
-      if (entry.isDirectory()) total += directoryBytesSync(full);
-      else total += fs.statSync(full).size;
+      if (entry.isDirectory()) total += directoryBytesSync(full, fsImpl);
+      else total += fsImpl.lstatSync(full).size;
     }
   } catch {}
   return total;
@@ -68,31 +76,59 @@ function checkDiskSpace(targetDir, requiredBytes) {
   }
 }
 
+async function copyTree(src, dst, fsImpl = rawFs) {
+  await fsImpl.promises.mkdir(dst, { recursive: true });
+  const entries = await fsImpl.promises.readdir(src, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(src, entry.name);
+    const dstPath = path.join(dst, entry.name);
+    if (entry.isDirectory()) {
+      await copyTree(srcPath, dstPath, fsImpl);
+    } else if (entry.isSymbolicLink()) {
+      const target = await fsImpl.promises.readlink(srcPath);
+      await fsImpl.promises.symlink(target, dstPath);
+    } else {
+      await fsImpl.promises.copyFile(srcPath, dstPath);
+    }
+  }
+}
+
 /**
  * Atomically backs up `installDir` to `backupDir` via a sibling staging folder so
- * an interrupted copy never destroys the previous backup.
+ * an interrupted copy never destroys the previous backup or leaves stale staging files.
  */
-async function backupInstallDir(installDir, backupDir, exeName) {
+async function backupInstallDir(installDir, backupDir, exeName, fsImpl = rawFs) {
   const parent = path.dirname(backupDir);
   const stageDir = `${backupDir}.staging-${process.pid}`;
   const oldDir = `${backupDir}.old-${process.pid}`;
-  await fs.promises.mkdir(parent, { recursive: true });
-  await fs.promises.rm(stageDir, { recursive: true, force: true });
-  await fs.promises.rm(oldDir, { recursive: true, force: true });
+  let movedOld = false;
+  await fsImpl.promises.mkdir(parent, { recursive: true });
+  await fsImpl.promises.rm(stageDir, { recursive: true, force: true });
+  await fsImpl.promises.rm(oldDir, { recursive: true, force: true });
 
-  await fs.promises.cp(installDir, stageDir, { recursive: true, force: true, errorOnExist: false });
-  const stagedExe = path.join(stageDir, exeName);
-  if (!fs.existsSync(stagedExe)) {
-    await fs.promises.rm(stageDir, { recursive: true, force: true });
-    throw new Error('Backup verification failed: executable missing in snapshot.');
-  }
+  try {
+    await copyTree(installDir, stageDir, fsImpl);
+    const stagedExe = path.join(stageDir, exeName);
+    if (!fsImpl.existsSync(stagedExe)) {
+      throw new Error('Backup verification failed: executable missing in snapshot.');
+    }
 
-  if (fs.existsSync(backupDir)) {
-    await fs.promises.rename(backupDir, oldDir);
+    if (fsImpl.existsSync(backupDir)) {
+      await fsImpl.promises.rename(backupDir, oldDir);
+      movedOld = true;
+    }
+    await fsImpl.promises.rename(stageDir, backupDir);
+    if (movedOld) {
+      await fsImpl.promises.rm(oldDir, { recursive: true, force: true }).catch(() => {});
+    }
+    return path.join(backupDir, exeName);
+  } catch (error) {
+    if (movedOld && !fsImpl.existsSync(backupDir) && fsImpl.existsSync(oldDir)) {
+      await fsImpl.promises.rename(oldDir, backupDir).catch(() => {});
+    }
+    await fsImpl.promises.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
   }
-  await fs.promises.rename(stageDir, backupDir);
-  await fs.promises.rm(oldDir, { recursive: true, force: true }).catch(() => {});
-  return path.join(backupDir, exeName);
 }
 
 function hasPreviousBackup(userDataPath) {

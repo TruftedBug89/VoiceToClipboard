@@ -112,3 +112,45 @@ test('restoreConfigIfBroken only restores when config.json is missing or corrupt
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('backupInstallDir copies nested resources/app.asar intact and cleans up staging dir on failure', async () => {
+    const dir = makeTempDir();
+    try {
+        const installDir = path.join(dir, 'app');
+        const resDir = path.join(installDir, 'resources');
+        const backupDir = path.join(dir, 'previous');
+        fs.mkdirSync(resDir, { recursive: true });
+        fs.writeFileSync(path.join(installDir, 'VoiceToClipboard.exe'), 'exe-bytes');
+        fs.writeFileSync(path.join(resDir, 'app.asar'), 'raw-asar-archive-bytes');
+
+        const exePath = await backupInstallDir(installDir, backupDir, 'VoiceToClipboard.exe');
+        assert.equal(fs.readFileSync(exePath, 'utf8'), 'exe-bytes');
+        assert.equal(fs.readFileSync(path.join(backupDir, 'resources', 'app.asar'), 'utf8'), 'raw-asar-archive-bytes');
+
+        // Simulated copy failure must not leak staging folder or destroy the existing backup.
+        const failingFs = {
+            existsSync: fs.existsSync.bind(fs),
+            promises: {
+                mkdir: fs.promises.mkdir.bind(fs.promises),
+                rm: fs.promises.rm.bind(fs.promises),
+                readdir: fs.promises.readdir.bind(fs.promises),
+                rename: fs.promises.rename.bind(fs.promises),
+                readlink: fs.promises.readlink.bind(fs.promises),
+                symlink: fs.promises.symlink.bind(fs.promises),
+                copyFile: async (src, dst) => {
+                    if (src.endsWith('app.asar')) throw new Error('Invalid package app.asar');
+                    return fs.promises.copyFile(src, dst);
+                }
+            }
+        };
+        await assert.rejects(
+            () => backupInstallDir(installDir, backupDir, 'VoiceToClipboard.exe', failingFs),
+            /Invalid package/
+        );
+        const stageDir = `${backupDir}.staging-${process.pid}`;
+        assert.equal(fs.existsSync(stageDir), false, 'staging folder must be cleaned up on failure');
+        assert.equal(fs.readFileSync(exePath, 'utf8'), 'exe-bytes', 'existing backup must remain intact');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
