@@ -1,6 +1,6 @@
 {
   "name": "voicetoclipboard",
-  "version": "5.3.0",
+  "version": "5.4.0",
   "description": "Windows dictation widget with offline speech recognition, optional Gemini transcription and clipboard or direct text output.",
   "main": "main.js",
   "author": "TruftedBug89",
