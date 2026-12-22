@@ -9,6 +9,8 @@
  * @property {bigint} address Stable identity of `hwnd`.
  * @property {bigint|null} focusAddress Identity of the focused control, null when unknown.
  * @property {boolean} password The focused control masks its input, so it must never receive text.
+ * @property {{x: number, y: number, width: number, height: number}|null} caret Caret rectangle in screen pixels.
+ * @property {string} className Win32 class name of the focused control.
  */
 
 /**
@@ -16,7 +18,7 @@
  * @param {object} platform
  * @param {() => object|null} platform.getForegroundWindow
  * @param {(hwnd: object|null) => bigint} platform.windowAddress
- * @param {(hwnd: object) => {focusHwnd: object|null, password: boolean}|null} platform.getFocusInfo
+ * @param {(hwnd: object) => {focusHwnd: object|null, password: boolean, caret?: object|null, className?: string}|null} platform.getFocusInfo
  * @param {(hwnd: object) => boolean} platform.isWindow
  * @param {(text: string) => boolean} platform.typeUnicodeText
  */
@@ -48,7 +50,9 @@ function createLiveTarget(platform) {
       hwnd,
       address: platform.windowAddress(hwnd),
       focusAddress: focus && focus.focusHwnd ? platform.windowAddress(focus.focusHwnd) : null,
-      password: !!(focus && focus.password)
+      password: !!(focus && focus.password),
+      caret: (focus && focus.caret) || null,
+      className: (focus && focus.className) || ''
     };
   }
 

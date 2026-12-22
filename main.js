@@ -9,6 +9,7 @@ const { logger } = require('./logger');
 const { sanitizeErrorMessage } = require('./stt/error-sanitizer');
 const {
  canonicalUserDataPath,
+ configPath,
  modelsDir,
  loadConfig,
  saveConfig,
@@ -37,6 +38,10 @@ const { initHotkeys, stopHotkeys } = require('./src/main/hotkeys');
 const { cleanupJunk } = require('./src/main/hygiene');
 const { registerIpcHandlers } = require('./src/main/ipc');
 const { startLiveDictation } = require('./src/main/live-ipc');
+const { startCaretMic } = require('./src/main/caret-mic');
+const { createUpdater } = require('./src/main/updater');
+const { evaluateBootGuard, markBootHealthy, consumeRollbackTarget, restoreConfigIfBroken } = require('./src/main/update-guard');
+const { spawn } = require('child_process');
 
 // Use Chromium hardware compositing with its built-in software fallback.
 // The widget/settings are frameless and never show a menu bar, so drop the
@@ -84,6 +89,10 @@ if (!gotTheLock) {
  },
  onResetPosition: () => resetWidgetPosition(),
  onShowSettings: () => showSettingsWindow(),
+ onCheckUpdates: () => {
+ showSettingsWindow();
+ updater.checkForUpdates({ manual: true }).catch(() => {});
+ },
   onAlwaysOnTopChange: (checked) => {
   saveConfig({ alwaysOnTop: checked });
   if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
@@ -98,6 +107,12 @@ if (!gotTheLock) {
   updateTray();
   broadcastSettingsChanged(sttService, updateTray);
   },
+  onCaretMicChange: (checked) => {
+  saveConfig({ caretMic: checked });
+  updateTray();
+  caretMic.setEnabled();
+  broadcastSettingsChanged(sttService, updateTray);
+  },
  onQuit: () => app.quit(),
  onToggleWindow: () => {
  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
@@ -109,12 +124,32 @@ if (!gotTheLock) {
 
  const updateTray = () => updateTrayMenu(makeTrayCallbacks());
 
-  registerIpcHandlers({ sttService, updateTray });
+  // Input mic icon (experiment): the widget runs the session, the icon only points at the field.
+  const caretMic = startCaretMic({
+  requestAction: (action) => {
+  const window = windows.mainWindow;
+  if (window && !window.isDestroyed()) window.webContents.send('caret-dictation', { action });
+  }
+  });
+  const broadcastUpdateStatus = (state) => {
+  for (const w of [windows.mainWindow, windows.settingsWindow]) {
+  if (w && !w.isDestroyed()) w.webContents.send('update-status', state);
+  }
+  };
+  const updater = createUpdater({ onStatus: broadcastUpdateStatus });
+  registerIpcHandlers({ sttService, updateTray, caretMic, updater });
   // Live dictation delivers each phrase itself, so its cloud transcriber never routes output.
   const liveDictation = startLiveDictation({
   sttService,
   geminiTranscriber: createGeminiTranscriber({ onFallback: notifyGeminiFallback, onDeliver: () => ({}) }),
-  updateTray
+  updateTray,
+  hooks: {
+  takeCaretTarget: caretMic.takeTarget,
+  onStartFailed: () => caretMic.startFailed(),
+  onSessionStart: () => caretMic.setSession(true),
+  onSessionEnd: () => caretMic.setSession(false),
+  onUpdate: (payload) => caretMic.updateProgress(payload)
+  }
   });
 
  app.whenReady().then(async () => {
@@ -132,7 +167,40 @@ if (!gotTheLock) {
  if (process.argv.includes('--smooth-motion')) saveConfig({ smoothMotion: true });
 
  const cfg = loadConfig();
- logger.info(`[main] startup | version: ${require('./package.json').version} | engine: ${cfg.sttEngine} | localTier: ${cfg.localTier} | style: ${cfg.widgetStyle} | threshold: ${cfg.silenceThreshold} | autoStop: ${cfg.autoStopEnabled} (${cfg.autoStopSeconds}s) | outputMode: ${cfg.outputMode || 'clipboard'} | uiLang: ${cfg.uiLanguage}`);
+ const appVersion = require('./package.json').version;
+ if (app.isPackaged && !startupProbe) {
+ const guard = evaluateBootGuard(canonicalUserDataPath, appVersion);
+ if (guard.action === 'rollback' && guard.state?.previousExe) {
+ restoreConfigIfBroken(configPath);
+ logger.error(`[main] update ${appVersion} failed to start twice - rolling back to ${guard.state.previousVersion}`);
+ try {
+ app.releaseSingleInstanceLock();
+ const child = spawn(guard.state.previousExe, ['--rolled-back'], { detached: true, stdio: 'ignore' });
+ child.unref();
+ } catch {}
+ app.exit(0);
+ return;
+ }
+ if (guard.action === 'monitor') {
+ const rollbackOnCrash = () => {
+ const exe = consumeRollbackTarget(canonicalUserDataPath, appVersion);
+ if (!exe) return;
+ restoreConfigIfBroken(configPath);
+ try {
+ app.releaseSingleInstanceLock();
+ const child = spawn(exe, ['--rolled-back'], { detached: true, stdio: 'ignore' });
+ child.unref();
+ } catch {}
+ app.exit(1);
+ };
+ process.once('uncaughtException', rollbackOnCrash);
+ setTimeout(() => {
+ process.removeListener('uncaughtException', rollbackOnCrash);
+ markBootHealthy(canonicalUserDataPath, appVersion);
+ }, 8000).unref();
+ }
+ }
+ logger.info(`[main] startup | version: ${appVersion} | engine: ${cfg.sttEngine} | localTier: ${cfg.localTier} | style: ${cfg.widgetStyle} | threshold: ${cfg.silenceThreshold} | autoStop: ${cfg.autoStopEnabled} (${cfg.autoStopSeconds}s) | outputMode: ${cfg.outputMode || 'clipboard'} | uiLang: ${cfg.uiLanguage}`);
 
  createMainWindow();
  createTray(makeTrayCallbacks());
@@ -162,6 +230,7 @@ if (!gotTheLock) {
  await migrateLegacyUserData();
  await sttService.prepare();
  await cleanupJunk(sttService);
+ await updater.cleanupOldDownloads();
  } catch (error) {
  const message = sanitizeErrorMessage(error);
  logger.error(`[main] startup preparation failed | ${message}`);
@@ -169,8 +238,26 @@ if (!gotTheLock) {
  await broadcastSettingsChanged(sttService, updateTray);
  };
  backgroundPrepare().catch(() => logger.warn('[main] Background preparation failed.'));
+ if (cfg.autoCheckUpdates !== false) {
+ setTimeout(() => {
+ updater.checkForUpdates({ manual: false }).catch(() => {});
+ }, 8000).unref();
+ }
  }).catch(() => {
  if (startupProbe) return app.exit(1);
+ if (app.isPackaged) {
+ const appVersion = require('./package.json').version;
+ const exe = consumeRollbackTarget(canonicalUserDataPath, appVersion);
+ if (exe) {
+ restoreConfigIfBroken(configPath);
+ try {
+ app.releaseSingleInstanceLock();
+ const child = spawn(exe, ['--rolled-back'], { detached: true, stdio: 'ignore' });
+ child.unref();
+ } catch {}
+ return app.exit(1);
+ }
+ }
  dialog.showErrorBox('VoiceToClipboard', 'Startup failed. Please reopen VoiceToClipboard. If the problem persists, reinstall the app.');
  app.quit();
  });
@@ -192,7 +279,9 @@ if (!gotTheLock) {
  stopWidgetHoverPoll();
     stopHotkeys();
     sttService.cancelAllDownloads();
+    updater.cancelDownload();
     liveDictation.abortAll();
+    caretMic.stop();
  const shutdownWatchdog = setTimeout(() => {
  logger.error('[main] graceful shutdown stalled for 1500ms - forcing exit (config already flushed)');
  app.exit(0);

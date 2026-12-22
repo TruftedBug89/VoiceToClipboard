@@ -41,12 +41,20 @@ flowchart LR
 | [`src/main/delivery.js`](../src/main/delivery.js) | Output router: clipboard copy, Space-to-paste bubble, toast notification, and autotype/paste injection with Enter simulation. |
 | [`src/main/hygiene.js`](../src/main/hygiene.js) | Startup cleanup for stale model caches, orphaned archives, Electron caches >200MB, and logs >5MB / 7 days. |
 | [`src/main/ipc.js`](../src/main/ipc.js) | Typed IPC handler registration connecting renderer calls to backend services. |
-| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling 260 ms previews with LocalAgreement-4 (`holdTail=2`) for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, and final-pass recovery. |
-| [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`) and widget-only sender validation. |
-| [`src/main/live-target.js`](../src/main/live-target.js) | Focus-locked typing target captured at session start, with password-field blocking via Win32 `GUITHREADINFO`. |
+| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling 180 ms previews with LocalAgreement-3 (`holdTail=2`, `rollThrottle=1.5`) for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, and final-pass recovery. |
+| [`stt/live-tuning.js`](../stt/live-tuning.js) | Shared live dictation constants (`TUNING`, `LIVE_IDLE_UNLOAD_MS`, `MAX_BLOCK_BYTES`, `GEMINI_MAX_INCREMENTAL`) and `joinPhrase`. |
+| [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`) with widget-only validation and re-entrancy guard. |
+| [`src/main/live-target.js`](../src/main/live-target.js) | Focus-locked typing target captured at session start, with password-field blocking and caret rect lookup via Win32 `GUITHREADINFO`. |
+| [`src/main/foreground-window.js`](../src/main/foreground-window.js) | Real Win32 foreground-window ownership check (`ownWindowAt`) comparing native HWND addresses across all BrowserWindows. |
+| [`src/main/caret-mic.js`](../src/main/caret-mic.js) | Experimental non-focus-stealing input mic pill controller (opt-in, default off): follows focused fields, fades smoothly on blur, and drives live dictation via widget hooks. |
+| [`src/main/caret-mic-layout.js`](../src/main/caret-mic-layout.js) | Pure geometry, class filtering (`SHELL_CLASSES` vs `NON_TEXT_CLASSES`), hit-testing, and anchor helpers for the input mic pill. |
+| [`src/main/caret-mic-settings.js`](../src/main/caret-mic-settings.js) | Pure contract and validation/clamping schema for the experimental input mic pill settings. |
 | [`stt/live-agreement.js`](../stt/live-agreement.js) | Pure LocalAgreement-N stabilizer (`agreeN=3, holdTail=2`), CJK guard, safe punctuation spacing, and mid-session trailing-period deferral. |
 | [`stt/live-segmenter.js`](../stt/live-segmenter.js) | Pure 16 kHz PCM phrase segmenter with pre-roll, trailing pad, low-energy max-length splits, and quiet-speech sweep. |
 | [`src/main/env-refresh.js`](../src/main/env-refresh.js) | Re-reads `GEMINI_API_KEY` from the live Windows registry (HKCU/HKLM) and refreshes `process.env` without exposing key material. |
+| [`src/main/updater-core.js`](../src/main/updater-core.js) | Pure helpers for the opt-in GitHub Releases updater: semver ordering, desktop-tag filtering (skipping `android-*`), HTTPS host allowlist, and SHA-256 parsing. |
+| [`src/main/updater.js`](../src/main/updater.js) | Opt-in Windows self-updater: streams NSIS `Setup.exe` (up to 1 GB), enforces disk-space check + SHA-256 verification, mirrors the previous install for rollback, backs up raw `config.json` to `.pre-update.bak`, and launches silently with relaunch. |
+| [`src/main/update-guard.js`](../src/main/update-guard.js) | Always-available single-version backup and crash-loop auto-rollback guard (`evaluateBootGuard`, `markBootHealthy`, `consumeRollbackTarget`, `restoreConfigIfBroken`). |
 
 ### Renderer Process (`src/renderer/`)
 | Module | Responsibility |
@@ -64,6 +72,8 @@ flowchart LR
 | [`src/renderer/live-worklet.js`](../src/renderer/live-worklet.js) | Off-main-thread `AudioWorkletProcessor` batching ~27 ms capture chunks with tail flush on stop. |
 | [`src/renderer/live-downsampler.js`](../src/renderer/live-downsampler.js) | Pure streaming Float32 downsampler from mic sample rate to 16 kHz with carry state and averaging low-pass. |
 | [`src/renderer/live-setting.js`](../src/renderer/live-setting.js) | Settings toggle for live dictation backed by `set-live-dictation` and synced with the tray menu. |
+| [`src/renderer/caret-mic-settings.js`](../src/renderer/caret-mic-settings.js) | Experimental Input pill Settings tab controller with live preview, auto-save via `save-caret-mic-settings`, and reset. |
+| [`src/renderer/updater-ui.js`](../src/renderer/updater-ui.js) | Dedicated Updates Settings tab with animated ping highlight dot when a release is available (check, download progress, verify, install & restart, restore previous, skip version). |
 | [`src/renderer/silence-watchdog.js`](../src/renderer/silence-watchdog.js) | Shared speech-arming and silence auto-stop state machine used by both classic and live recording. |
 
 ---
@@ -74,6 +84,19 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | `get-stt-config` | Invoke | none | Returns current settings snapshot object. |
 | `save-stt-config` | Invoke | `settings: object` | Validates `localLanguage` for Canary and Whisper. Persists config, broadcasts updates, returns `{ success }`. |
+| `save-caret-mic-settings` | Invoke | `{ enabled?: boolean, settings?: object }` | Settings and widget windows. Validates and saves the experimental input pill options, refreshes the pill live, broadcasts the settings snapshot, returns `{ success, enabled, settings }`. |
+| `caret-mic-hover` | Send | `inside: boolean` | Input pill window only. Hints main to re-evaluate click-through geometry immediately. |
+| `caret-mic-action` | Send | `'start' \| 'stop' \| 'cancel'` | Input pill window only. Starts, stops, or cancels dictation attached to the pill's locked field. |
+| `caret-mic-start-failed` | Send | none | Widget only. Reverts the input pill to idle immediately when preflight or mic capture fails before `live-begin` succeeds. |
+| `get-update-state` | Invoke | none | Widget or Settings. Returns current updater state snapshot. |
+| `check-for-updates` | Invoke | `manual?: boolean` | Widget or Settings. Checks GitHub Releases for the latest Windows desktop `Setup.exe` (ignoring `android-*` tags). |
+| `download-update` | Invoke | none | Settings only. Streams the release installer to `userData/updates/` and enforces SHA-256 verification. |
+| `cancel-update-download` | Invoke | none | Settings only. Aborts the active update download and deletes the partial file. |
+| `install-update` | Invoke | none | Settings only. Re-verifies SHA-256, backs up the previous install dir and raw `config.json`, launches NSIS `/S --updated --force-run`, and quits. |
+| `revert-to-previous-update` | Invoke | none | Settings only. Flushes config, releases single-instance lock, launches the backed-up previous executable, and exits. |
+| `skip-update-version` | Invoke | `version: string` | Settings only. Persists `skippedUpdateVersion` so startup checks stay quiet for that version. |
+| `open-update-release` | Invoke | none | Settings only. Opens the allowlisted GitHub release URL in the default browser. |
+| `set-auto-check-updates` | Invoke | `enabled: boolean` | Settings only. Toggles passive notify-only startup update checks. |
 | `get-model-catalog` | Invoke | none | Returns array of eleven offline models with status and sizes. |
 | `download-local-model`| Invoke | `modelKey: string` | Downloads and verifies model archive atomically. |
 | `cancel-local-model-download` | Invoke | `modelKey?: string` | Cancels in-flight download stream. |
@@ -122,4 +145,8 @@ flowchart LR
 | `gemini-fallback` | `{ model, keyIndex }` | Gemini failover: the active model/key index after a fallback. |
 | `widget-hover` | `{ inside, near, x, y }` | Cursor position relative to the widget window (click-through poll). |
 | `live-update` | `{ sessionId, kind, ... }` | Live dictation progress (`preview`, `typed`, `held`, `degraded`, `ended`) including committed `text` and tentative `draft`. |
+| `caret-dictation` | `{ action }` | Asks the widget to `start`, `stop`, or `cancel` a live dictation session triggered by the input mic pill. |
+| `caret-mic-state` | `{ mode, chars }` | Sent to the input pill window (`hidden`, `idle`, `recording`) with the live character count. |
+| `caret-mic-style` | `{ ...options, palette, labels }` | Sent to the input pill window with resolved palette, layout/motion options, and localized aria/tooltip labels. |
+| `update-status` | updater state | Broadcasts opt-in GitHub updater progress, verification, and availability to widget and Settings windows. |
 | `bubble-set-text` | `{ text, key, keyLabel, title, style }` | Bubble window: clipped transcript + theme + paste key. |

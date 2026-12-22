@@ -17,6 +17,8 @@ const LISTEN_CHANNELS = new Set([
   'gemini-fallback',
   'widget-hover',
   'live-update',
+  'caret-dictation',
+  'update-status',
 ]);
 
 const listenerMap = new Map();
@@ -75,6 +77,17 @@ contextBridge.exposeInMainWorld('api', {
   pushLiveAudio: (sessionId, pcm, level) => ipcRenderer.send('live-audio', sessionId, pcm, level),
   endLiveDictation: (sessionId, cancel) => ipcRenderer.invoke('live-end', sessionId, cancel),
   setLiveDictation: (enabled) => ipcRenderer.invoke('set-live-dictation', enabled),
+  saveCaretMicSettings: (payload) => ipcRenderer.invoke('save-caret-mic-settings', payload),
+  caretMicStartFailed: () => ipcRenderer.send('caret-mic-start-failed'),
+  getUpdateState: () => ipcRenderer.invoke('get-update-state'),
+  checkForUpdates: (manual = true) => ipcRenderer.invoke('check-for-updates', manual === true),
+  downloadUpdate: () => ipcRenderer.invoke('download-update'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('cancel-update-download'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  revertToPreviousUpdate: () => ipcRenderer.invoke('revert-to-previous-update'),
+  skipUpdateVersion: (version) => ipcRenderer.invoke('skip-update-version', version),
+  openUpdateRelease: () => ipcRenderer.invoke('open-update-release'),
+  setAutoCheckUpdates: (enabled) => ipcRenderer.invoke('set-auto-check-updates', enabled !== false),
   copyDiagnostics: (extra) => ipcRenderer.invoke('copy-diagnostics', extra),
  openRecordingsFolder: () => ipcRenderer.invoke('open-recordings-folder'),
 

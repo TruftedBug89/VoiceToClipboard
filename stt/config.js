@@ -133,6 +133,11 @@ function migrateConfig(input = {}) {
     alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,
     // Live dictation (typing each phrase while you speak) is on unless turned off.
     liveDictation: config.liveDictation !== false,
+    // Experiment: small mic icon next to the focused text field. Opt-in until promoted out of experiment.
+    caretMic: config.caretMic === true,
+    // Passive GitHub release check on startup (never downloads or installs without user action).
+    autoCheckUpdates: config.autoCheckUpdates !== false,
+    skippedUpdateVersion: typeof config.skippedUpdateVersion === 'string' ? config.skippedUpdateVersion : '',
     micDeviceId: typeof config.micDeviceId === 'string' ? config.micDeviceId : '',
  micDeviceLabel: typeof config.micDeviceLabel === 'string' ? config.micDeviceLabel : '',
  historyEnabled: typeof config.historyEnabled === 'boolean' ? config.historyEnabled : false,

@@ -9,7 +9,7 @@ const { L } = require('./i18n');
 
 let tray = null;
 
-function trayMenuForState({ alwaysOnTop, liveDictation }, callbacks) {
+function trayMenuForState({ alwaysOnTop, liveDictation, caretMic }, callbacks) {
     const lang = getUiLanguage();
     return Menu.buildFromTemplate([
         {
@@ -24,6 +24,10 @@ function trayMenuForState({ alwaysOnTop, liveDictation }, callbacks) {
             label: L('tray.settings', null, lang),
             click: () => callbacks.onShowSettings?.()
         },
+        {
+            label: L('tray.checkUpdates', null, lang),
+            click: () => callbacks.onCheckUpdates?.()
+        },
         { type: 'separator' },
         {
             label: L('tray.alwaysOnTop', null, lang),
@@ -36,6 +40,12 @@ function trayMenuForState({ alwaysOnTop, liveDictation }, callbacks) {
             type: 'checkbox',
             checked: liveDictation,
             click: item => callbacks.onLiveDictationChange?.(item.checked)
+        },
+        {
+            label: L('tray.caretMic', null, lang),
+            type: 'checkbox',
+            checked: caretMic,
+            click: item => callbacks.onCaretMicChange?.(item.checked)
         },
         { type: 'separator' },
         {
@@ -88,7 +98,11 @@ function updateTrayMenu(callbacks = {}) {
 
 function trayState() {
     const config = loadConfig();
-    return { alwaysOnTop: config.alwaysOnTop !== false, liveDictation: config.liveDictation !== false };
+    return {
+        alwaysOnTop: config.alwaysOnTop !== false,
+        liveDictation: config.liveDictation !== false,
+        caretMic: config.caretMic === true
+    };
 }
 
 function destroyTray() {

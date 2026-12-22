@@ -11,6 +11,7 @@ const { saveRecordingAudio } = require('./recordings-store');
 const delivery = require('./delivery');
 const windows = require('./windows');
 const { createLiveTarget } = require('./live-target');
+const { ownWindowAt } = require('./foreground-window');
 const { createLiveDictation, MAX_BLOCK_BYTES } = require('./live-dictation');
 const { logger } = require('../../logger');
 const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
@@ -23,9 +24,10 @@ const VALID_ENGINES = new Set(['local', 'gemini']);
  * @param {object} context.sttService
  * @param {Function} context.geminiTranscriber Cloud transcriber without delivery side effects.
  * @param {Function} [context.updateTray] Rebuilds the tray after the setting changes.
+ * @param {object} [context.hooks] Input mic icon: `takeCaretTarget`, `onSessionStart`, `onSessionEnd`, `onUpdate`.
  * @returns {{ abortAll: () => void }} Handle used during shutdown.
  */
-function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => {} }) {
+function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => {}, hooks = {} }) {
   const target = createLiveTarget({
     getForegroundWindow: win32.getForegroundWindow,
     windowAddress: win32.windowAddress,
@@ -44,13 +46,18 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     geminiTranscriber,
     typeInto: target.type,
     isTargetFocused: target.isFocused,
+    focusTarget: (locked) => !!locked && win32.isWindow(locked.hwnd) && win32.setForegroundWindow(locked.hwnd),
     deliverFallback: delivery.deliverTranscriptionOutput,
     copyToClipboard: (text) => clipboard.writeText(text),
     loadConfig,
-    onUpdate: (payload) => sendToWidget('live-update', payload),
+    onUpdate: (payload) => {
+      hooks.onUpdate?.(payload);
+      sendToWidget('live-update', payload);
+    },
     // The widget stopped sending audio without ending the session: deliver what was said.
     onIdle: async (sessionId) => {
       const result = await live.end(sessionId);
+      hooks.onSessionEnd?.();
       sendToWidget('live-update', { sessionId, kind: 'ended', result });
     },
     appendHistory: appendTranscriptionToHistory,
@@ -60,35 +67,56 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
 
   const isWidget = (event) => !!windows.mainWindow && !windows.mainWindow.isDestroyed() &&
     event.sender === windows.mainWindow.webContents;
+  let starting = false;
 
   ipcMain.handle('live-begin', async (event, options) => {
     if (!isWidget(event)) return { ok: false, code: 'FORBIDDEN' };
-    if (live.activeCount > 0) return { ok: false, code: 'BUSY' };
     const opts = options && typeof options === 'object' ? options : {};
-    const config = loadConfig();
-    const engine = VALID_ENGINES.has(opts.engine) ? opts.engine : config.sttEngine;
-    if (engine === 'gemini' && getApiKeys().length === 0) return { ok: false, code: 'NO_API_KEY' };
-    const modelKey = config.localModelKey;
-    if (engine === 'local') {
-      const status = await sttService.getStatus(modelKey).catch(() => null);
-      if (!status?.available) return { ok: false, code: 'MODEL_UNAVAILABLE' };
-      if (!status.installed) return { ok: false, code: 'MODEL_NOT_DOWNLOADED' };
+    const fromCaret = opts.caretTarget === true;
+    const fail = (code) => {
+      if (fromCaret) hooks.onStartFailed?.();
+      return { ok: false, code };
+    };
+    if (starting || live.activeCount > 0) return fail('BUSY');
+    starting = true;
+    try {
+      const config = loadConfig();
+      const engine = VALID_ENGINES.has(opts.engine) ? opts.engine : config.sttEngine;
+      if (engine === 'gemini' && getApiKeys().length === 0) return fail('NO_API_KEY');
+      const modelKey = config.localModelKey;
+      if (engine === 'local') {
+        const status = await sttService.getStatus(modelKey).catch(() => null);
+        if (!status?.available) return fail('MODEL_UNAVAILABLE');
+        if (!status.installed) return fail('MODEL_NOT_DOWNLOADED');
+      }
+      if (live.activeCount > 0) return fail('BUSY');
+
+      // With the hotkey the field itself is in front. When one of our windows has focus instead
+      // (the mic was clicked), fall back to the last external window the user was working in.
+      // Started from the input mic icon: type into the field that icon is attached to.
+      const caretTarget = fromCaret ? hooks.takeCaretTarget?.() : null;
+      const own = ownWindowAt(win32.getForegroundWindow());
+      const captured = caretTarget || target.capture({
+        useForeground: !own,
+        fallbackHwnd: own ? delivery.lastExternalHwnd : null
+      });
+      if (captured) delivery.lastExternalHwnd = captured.hwnd;
+      // Starting from the widget mic or caret icon leaves focus on our window. Give it back to
+      // the field the user was working in so live typing can start immediately instead of waiting
+      // for the session to end.
+      if (!caretTarget && own && captured && !captured.password) {
+        try { win32.setForegroundWindow(captured.hwnd); } catch (e) {}
+      }
+
+      const uiLanguage = typeof opts.uiLanguage === 'string' ? opts.uiLanguage : getUiLanguage();
+      const sessionId = live.begin({ engine, modelKey, uiLanguage, target: captured, hint: localHint(config, uiLanguage) });
+      hooks.onSessionStart?.(sessionId);
+      const targetKind = captured ? (captured.password ? 'password' : 'field') : 'none';
+      logger.info(`[main] live START | engine: ${engine} | model: ${modelKey} | target: ${targetKind} | session: ${sessionId}`);
+      return { ok: true, sessionId, target: targetKind };
+    } finally {
+      starting = false;
     }
-
-    // With the hotkey the field itself is in front. When one of our windows has focus instead
-    // (the mic was clicked), fall back to the last external window the user was working in.
-    const own = BrowserWindow.getFocusedWindow();
-    const captured = target.capture({
-      useForeground: !own,
-      fallbackHwnd: own ? delivery.lastExternalHwnd : null
-    });
-    if (captured) delivery.lastExternalHwnd = captured.hwnd;
-
-    const uiLanguage = typeof opts.uiLanguage === 'string' ? opts.uiLanguage : getUiLanguage();
-    const sessionId = live.begin({ engine, modelKey, uiLanguage, target: captured, hint: localHint(config, uiLanguage) });
-    const targetKind = captured ? (captured.password ? 'password' : 'field') : 'none';
-    logger.info(`[main] live START | engine: ${engine} | model: ${modelKey} | target: ${targetKind} | session: ${sessionId}`);
-    return { ok: true, sessionId, target: targetKind };
   });
 
   ipcMain.on('live-audio', (event, sessionId, pcm, level) => {
@@ -103,10 +131,12 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     const started = Date.now();
     return live.end(sessionId, { cancel: cancel === true })
       .then((result) => {
+        hooks.onSessionEnd?.();
         logger.info(`[main] live DONE | session: ${sessionId} | ok: ${!!result.success} | code: ${result.code || 'ok'} | phrases: ${result.phrases ?? 0} | rolls: ${result.rollCalls ?? 0} | previewMs: ${result.firstPreviewMs ?? '-'} | typed: ${result.typedChars ?? 0} | held: ${result.heldChars ?? 0} | ms: ${Date.now() - started}`);
         return result;
       })
       .catch((error) => {
+        hooks.onSessionEnd?.();
         logger.error(`[main] live end failed | ${sanitizeErrorMessage(error)}`);
         return { success: false, code: 'TRANSCRIPTION_ERROR', error: sanitizeErrorMessage(error) };
       });

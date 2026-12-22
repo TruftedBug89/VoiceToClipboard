@@ -12,6 +12,7 @@ const { loadConfig, getUiLanguage } = require('./config-store');
 const { WIDGET_STYLES } = require('../../stt/config');
 const { L } = require('./i18n');
 const { logger } = require('../../logger');
+const { ownWindowAt } = require('./foreground-window');
 
 let lastExternalHwnd = null;
 let bubbleWindow = null;
@@ -45,9 +46,8 @@ function initForegroundPolling(getMainWindow) {
  const mainWin = getMainWindow ? getMainWindow() : null;
  if (!win32.available || !mainWin || mainWin.isDestroyed()) return;
  try {
- if (BrowserWindow.getFocusedWindow()) return;
  const hwnd = win32.getForegroundWindow();
- if (hwnd) lastExternalHwnd = hwnd;
+ if (hwnd && !ownWindowAt(hwnd)) lastExternalHwnd = hwnd;
  } catch (e) {}
  }, 500);
 }
