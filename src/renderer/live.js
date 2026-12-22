@@ -271,7 +271,9 @@ window.VTC = window.VTC || {};
             try { await capture.ctx.resume(); } catch (error) {}
         }
         // A device that is unplugged ends the stream by itself: keep what was captured so far.
-        for (const track of capture.stream.getTracks()) track.addEventListener('ended', () => stopRecording());
+        for (const track of capture.stream.getTracks()) track.addEventListener('ended', () => {
+            if (session === capture) stopRecording();
+        });
         let begun;
         try {
             begun = await window.api.beginLiveDictation({ engine: config.sttEngine, uiLanguage: window.VTC?.i18n?.uiLang || 'en' });
@@ -310,6 +312,8 @@ window.VTC = window.VTC || {};
         const capture = session;
         draining = true;
         if (!cancel) await flushWorkletTail(capture);
+        // An idle-timeout 'ended' event may have finalized the session while flushing.
+        if (session !== capture) return;
         finish(endCapture(capture), cancel);
     }
 

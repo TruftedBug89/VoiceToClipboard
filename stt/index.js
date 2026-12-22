@@ -120,7 +120,7 @@ class SttService {
  }
 
  cancelAllDownloads() {
- for (const [key, controller] of this.activeDownloads.entries()) {
+ for (const controller of this.activeDownloads.values()) {
  controller.abort();
  }
  this.activeDownloads.clear();

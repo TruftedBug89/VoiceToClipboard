@@ -3,7 +3,7 @@
 
 const { localHint } = require('../../stt/config');
 const { sourceStatus, protectOverride } = require('./gemini-access');
-const { ipcMain, safeStorage, BrowserWindow, clipboard, dialog } = require('electron');
+const { ipcMain, safeStorage, BrowserWindow, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const {
@@ -28,8 +28,7 @@ const {
 const delivery = require('./delivery');
 const {
  handleBubblePaste,
- closePasteBubble,
- deliverTranscriptionOutput
+ closePasteBubble
 } = delivery;
 const windows = require('./windows');
 const {
@@ -53,7 +52,6 @@ const { mapUiLanguage, LOCALES, L } = require('./i18n');
 const { cooldownSummary } = require('./gemini');
 const { refreshGeminiApiKeyFromEnvironment } = require('./env-refresh');
 const { logger } = require('../../logger');
-const win32 = require('../../win32');
 
 let lastErrorText = '';
 
@@ -64,6 +62,13 @@ let lastErrorText = '';
  * @param {Function} context.updateTray
  */
 function registerIpcHandlers({ sttService, updateTray = () => {} }) {
+ const isWidget = (event) => !!windows.mainWindow && !windows.mainWindow.isDestroyed() &&
+ event.sender === windows.mainWindow.webContents;
+ const isAppWindow = (event) => [windows.mainWindow, windows.settingsWindow]
+ .some((w) => w && !w.isDestroyed() && w.webContents === event.sender);
+ const isBubble = (event) => !!delivery.bubbleWindow && !delivery.bubbleWindow.isDestroyed() &&
+ event.sender === delivery.bubbleWindow.webContents;
+
  // ─── API Key & STT Config ───────────────────────────────────────────────
  ipcMain.handle('get-api-key-status', () =>
  sourceStatus(loadConfig(), process.env.GEMINI_API_KEY?.trim()));
@@ -277,10 +282,13 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  }
 
  logger.info(`[main] transcribe START | engine: gemini | mime: ${request?.mimeType || '?'}`);
+ if (!request?.arrayBuffer) {
+ return { success: false, code: 'BAD_REQUEST', error: 'Missing audio payload.' };
+ }
  try {
  const r = await sttService.transcribe({
  engine: 'gemini',
- arrayBuffer: request?.arrayBuffer || request,
+ arrayBuffer: request.arrayBuffer,
  mimeType: request?.mimeType || 'audio/webm',
  uiLanguage: uiLang
  });
@@ -305,7 +313,8 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  const cfg = loadConfig();
  const safe = { ...cfg };
  delete safe.apiKey; delete safe.apiKeys; delete safe.encryptedApiKeys;
- for (const k of Object.keys(safe)) if (/key|token|secret/i.test(k)) safe[k] = '[REDACTED]';
+ const NON_SECRET_KEYS = new Set(['localModelKey', 'pasteKey']);
+ for (const k of Object.keys(safe)) if (!NON_SECRET_KEYS.has(k) && /key|token|secret/i.test(k)) safe[k] = '[REDACTED]';
  let tail = '';
  try {
  const logPath = path.join(canonicalUserDataPath, 'app.log');
@@ -347,7 +356,8 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  return exportHistory(win, format, (k) => L(k, null, getUiLanguage()));
  });
 
- ipcMain.handle('paste-text', async (_e, text) => {
+ ipcMain.handle('paste-text', async (event, text) => {
+ if (!isAppWindow(event)) return { success: false };
  if (typeof text === 'string' && text) {
  const config = loadConfig();
  if (clipboard && typeof clipboard.writeText === 'function') {
@@ -361,8 +371,8 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  });
 
  // ─── Fire-and-forget message channels ──────────────────────────────────
- ipcMain.on('bubble-paste', () => handleBubblePaste());
- ipcMain.on('bubble-dismiss', () => closePasteBubble());
+ ipcMain.on('bubble-paste', (event) => { if (isBubble(event)) handleBubblePaste(); });
+ ipcMain.on('bubble-dismiss', (event) => { if (isBubble(event)) closePasteBubble(); });
  ipcMain.on('renderer-log', (_e, msg) => { logger.info(String(msg).slice(0, 4000)); });
  ipcMain.on('show-settings-window', () => {
  showSettingsWindow();
@@ -373,15 +383,15 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  settleHotkeyCapture();
  });
  });
- ipcMain.on('drag-start', () => handleDragStart());
- ipcMain.on('drag-move', () => handleDragMove());
- ipcMain.on('drag-end', () => handleDragEnd());
+ ipcMain.on('drag-start', (event) => { if (isWidget(event)) handleDragStart(); });
+ ipcMain.on('drag-move', (event) => { if (isWidget(event)) handleDragMove(); });
+ ipcMain.on('drag-end', (event) => { if (isWidget(event)) handleDragEnd(); });
  ipcMain.on('set-ignore-mouse', (event, ignore) => {
- if (!windows.mainWindow || windows.mainWindow.isDestroyed()) return;
+ if (!isWidget(event)) return;
  windows.mainWindow.setIgnoreMouseEvents(!!ignore, { forward: true });
  });
- ipcMain.on('widget-raise', () => {
- if (!windows.mainWindow || windows.mainWindow.isDestroyed()) return;
+ ipcMain.on('widget-raise', (event) => {
+ if (!isWidget(event)) return;
  if (loadConfig().alwaysOnTop !== false) {
  windows.mainWindow.setAlwaysOnTop(true, 'screen-saver');
  windows.mainWindow.moveTop();

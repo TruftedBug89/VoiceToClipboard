@@ -27,6 +27,7 @@ window.VTC = window.VTC || {};
     let lastPaint = -Infinity;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let auroraSprite = null;
+    let auroraSpriteKey = '';
     const oceanWaveX = new Float32Array(45);
     const oceanWaveY = new Float32Array(45);
     let oceanGradStyle = '';
@@ -36,7 +37,8 @@ window.VTC = window.VTC || {};
     let oceanFrontGradActive = null;
 
     function getAuroraSprite(col) {
-        if (auroraSprite) return auroraSprite;
+        const key = `${col.r},${col.g},${col.b}`;
+        if (auroraSprite && auroraSpriteKey === key) return auroraSprite;
         if (typeof document.createElement !== 'function') return null;
         const size = 64;
         const off = document.createElement('canvas');
@@ -50,6 +52,7 @@ window.VTC = window.VTC || {};
         octx.fillStyle = g;
         octx.fillRect(0, 0, size, size);
         auroraSprite = off;
+        auroraSpriteKey = key;
         return auroraSprite;
     }
 
@@ -69,7 +72,7 @@ window.VTC = window.VTC || {};
     }
 
     const preview = document.getElementById('panel-look');
-    const canPaint = () => canvasCtx && !document.hidden && (!isSettingsWindow || !preview.hidden);
+    const canPaint = () => canvasCtx && !document.hidden && (!isSettingsWindow || !preview?.hidden);
 
     function startVisualizer() {
         if (!canPaint() || animationFrameId !== null) return;

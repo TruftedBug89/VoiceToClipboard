@@ -138,6 +138,7 @@ function flushConfigImmediately() {
             return false;
         }
     }
+    return false;
 }
 
 function loadConfig() {

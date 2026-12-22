@@ -128,16 +128,19 @@ function csvCell(value) {
  */
 function serializeHistory(history, format) {
     if (format === 'csv') {
-        const rows = history.map(i => [
-            csvCell(i.id),
-            csvCell(safeDate(i.ts) ? safeDate(i.ts).toISOString() : ''),
-            csvCell(i.engine),
-            csvCell(i.model),
-            csvCell(i.lang),
-            Number.isFinite(i.chars) ? i.chars : 0,
-            Number.isFinite(i.durationMs) ? i.durationMs : 0,
-            csvCell(i.text)
-        ].join(',')).join('\n');
+        const rows = history.map(i => {
+            const d = safeDate(i.ts);
+            return [
+                csvCell(i.id),
+                csvCell(d ? d.toISOString() : ''),
+                csvCell(i.engine),
+                csvCell(i.model),
+                csvCell(i.lang),
+                Number.isFinite(i.chars) ? i.chars : 0,
+                Number.isFinite(i.durationMs) ? i.durationMs : 0,
+                csvCell(i.text)
+            ].join(',');
+        }).join('\n');
         return `id,timestamp,engine,model,lang,chars,durationMs,text\n${rows}\n`;
     }
     if (format === 'txt') {
@@ -188,7 +191,7 @@ async function exportHistory(parentWindow, format = 'json', L = (k) => k) {
 async function appendTranscriptionToHistory(r, request, started, recordingFile) {
     if (!r || !r.success || !r.text) return;
     const config = loadConfig();
-    if (config.historyEnabled === false) return;
+    if (!config.historyEnabled) return;
     try {
         const item = {
             id: 'hist_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),

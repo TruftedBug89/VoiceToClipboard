@@ -7,6 +7,7 @@
 const os = require('node:os');
 
 let cachedCores = null;
+// Returns the logical CPU count reported by Node (kept named physicalCores for API stability).
 function physicalCores() {
     if (cachedCores === null) cachedCores = Math.max(1, os.cpus().length);
     return cachedCores;

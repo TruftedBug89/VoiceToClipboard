@@ -354,18 +354,7 @@ window.VTC = window.VTC || {};
                         if (!sttConfig || sttConfig.playFinishSound !== false) window.VTC?.audio?.playFinishChime();
                     } else {
                         log(`[render] transcribe FAIL | code: ${result?.code} | err: ${result?.error || ''} | engine: ${sttConfig?.sttEngine || '?'}`);
-                        const statusMap = {
-                            NO_SPEECH: t('status.NO_SPEECH'),
-                            MIC_TOO_QUIET: t('status.MIC_TOO_QUIET'),
-                            NO_API_KEY: t('status.NO_API_KEY'),
-                            MODEL_UNAVAILABLE: t('status.MODEL_UNAVAILABLE'),
-                            MODEL_NOT_DOWNLOADED: t('status.MODEL_NOT_DOWNLOADED'),
-                            RATE_LIMIT: t('status.RATE_LIMIT'),
-                            RATE_LIMITED: t('status.RATE_LIMIT'),
-                            AUTH_ERROR: t('status.AUTH_ERROR')
-                        };
-                        const statusTextStr = statusMap[result?.code] || t('status.ERROR');
-                        setStatus('err', statusTextStr);
+                        setStatus('err', transcriptionErrorText(result?.code, t));
                         window.VTC?.audio?.triggerErrorState();
                         if (isRetryableFailure(result?.code)) {
                             showRetryButton();
@@ -489,8 +478,22 @@ window.VTC = window.VTC || {};
         stopRecordingCore(true);
     }
 
+    function transcriptionErrorText(code, t) {
+        const statusMap = {
+            NO_SPEECH: t('status.NO_SPEECH'),
+            MIC_TOO_QUIET: t('status.MIC_TOO_QUIET'),
+            NO_API_KEY: t('status.NO_API_KEY'),
+            MODEL_UNAVAILABLE: t('status.MODEL_UNAVAILABLE'),
+            MODEL_NOT_DOWNLOADED: t('status.MODEL_NOT_DOWNLOADED'),
+            RATE_LIMIT: t('status.RATE_LIMIT'),
+            RATE_LIMITED: t('status.RATE_LIMIT'),
+            AUTH_ERROR: t('status.AUTH_ERROR')
+        };
+        return statusMap[code] || t('status.ERROR');
+    }
+
     async function retranscribeLast() {
-        if (!lastAudio || isRecording || isStartingRecording) return;
+        if (!lastAudio || isRecording || isStartingRecording || micBtn?.classList.contains('transcribing')) return;
         hideRetryButton();
         const audio = lastAudio;
         if (micBtn) micBtn.classList.add('transcribing');
@@ -541,20 +544,12 @@ window.VTC = window.VTC || {};
             log(`[render] transcribe OK | engine: ${window.VTC?.settings?.currentSttConfig?.sttEngine || '?'}`);
             setStatus('done', result?.typed ? '✓ TYPED' : '✓ COPIED');
             setTimeout(hideStatus, 1600);
+            const activeCfg = window.VTC?.settings?.currentSttConfig;
+            if (!activeCfg || activeCfg.playFinishSound !== false) window.VTC?.audio?.playFinishChime();
         } else {
             const code = result?.code || 'ERROR';
             log(`[render] transcribe FAIL(retry) | code: ${code} | err: ${result?.error || ''} | engine: ${window.VTC?.settings?.currentSttConfig?.sttEngine || '?'}`);
-            const statusMap = {
-                NO_SPEECH: t('status.NO_SPEECH'),
-                MIC_TOO_QUIET: t('status.MIC_TOO_QUIET'),
-                NO_API_KEY: t('status.NO_API_KEY'),
-                MODEL_UNAVAILABLE: t('status.MODEL_UNAVAILABLE'),
-                MODEL_NOT_DOWNLOADED: t('status.MODEL_NOT_DOWNLOADED'),
-                RATE_LIMIT: t('status.RATE_LIMIT'),
-                RATE_LIMITED: t('status.RATE_LIMIT'),
-                AUTH_ERROR: t('status.AUTH_ERROR')
-            };
-            setStatus('err', statusMap[code] || t('status.ERROR'));
+            setStatus('err', transcriptionErrorText(code, t));
             window.VTC?.audio?.triggerErrorState();
             if (isRetryableFailure(code)) {
                 showRetryButton();

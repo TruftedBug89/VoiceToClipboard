@@ -21,9 +21,23 @@ window.VTC = window.VTC || {};
     let testMicAnalyser = null;
     let testMicFrameId = null;
 
+    let sharedAudioCtx = null;
+    function getSoundContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+            sharedAudioCtx = new AudioCtx();
+        }
+        if (sharedAudioCtx.state === 'suspended') {
+            try { sharedAudioCtx.resume(); } catch (e) {}
+        }
+        return sharedAudioCtx;
+    }
+
     function playBeep(freq = 880, duration = 0.08) {
         try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const ctx = getSoundContext();
+            if (!ctx) return;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
             osc.type = 'sine';
@@ -32,7 +46,6 @@ window.VTC = window.VTC || {};
             gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
             osc.connect(gain);
             gain.connect(ctx.destination);
-            osc.onended = () => { try { ctx.close(); } catch (e) {} };
             osc.start();
             osc.stop(ctx.currentTime + duration);
         } catch (e) {}
@@ -40,7 +53,8 @@ window.VTC = window.VTC || {};
 
     function playFinishChime() {
         try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const ctx = getSoundContext();
+            if (!ctx) return;
             const now = ctx.currentTime;
             const gain = ctx.createGain();
             gain.gain.setValueAtTime(0.09, now);
@@ -55,13 +69,13 @@ window.VTC = window.VTC || {};
                 osc.start(now + idx * 0.12);
                 osc.stop(now + 0.6 + idx * 0.12);
             });
-            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 900);
         } catch (e) {}
     }
 
     function playErrorTone() {
         try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const ctx = getSoundContext();
+            if (!ctx) return;
             const now = ctx.currentTime;
             const gain = ctx.createGain();
             gain.gain.setValueAtTime(0.12, now);
@@ -74,7 +88,6 @@ window.VTC = window.VTC || {};
             osc.connect(gain);
             osc.start(now);
             osc.stop(now + 0.45);
-            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 700);
         } catch (e) {}
     }
 

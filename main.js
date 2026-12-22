@@ -86,7 +86,10 @@ if (!gotTheLock) {
  onShowSettings: () => showSettingsWindow(),
   onAlwaysOnTopChange: (checked) => {
   saveConfig({ alwaysOnTop: checked });
-  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) windows.mainWindow.setAlwaysOnTop(checked);
+  if (windows.mainWindow && !windows.mainWindow.isDestroyed()) {
+   if (checked) windows.mainWindow.setAlwaysOnTop(true, 'screen-saver');
+   else windows.mainWindow.setAlwaysOnTop(false);
+  }
   updateTray();
   broadcastSettingsChanged(sttService, updateTray);
   },
@@ -126,7 +129,7 @@ if (!gotTheLock) {
  } catch (error) {
  logger.error(`[main] config migration failed | ${sanitizeErrorMessage(error)}`);
  }
- saveConfig(process.argv.includes('--smooth-motion') ? { smoothMotion: true } : {});
+ if (process.argv.includes('--smooth-motion')) saveConfig({ smoothMotion: true });
 
  const cfg = loadConfig();
  logger.info(`[main] startup | version: ${require('./package.json').version} | engine: ${cfg.sttEngine} | localTier: ${cfg.localTier} | style: ${cfg.widgetStyle} | threshold: ${cfg.silenceThreshold} | autoStop: ${cfg.autoStopEnabled} (${cfg.autoStopSeconds}s) | outputMode: ${cfg.outputMode || 'clipboard'} | uiLang: ${cfg.uiLanguage}`);

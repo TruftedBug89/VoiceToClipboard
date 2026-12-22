@@ -240,7 +240,7 @@ window.VTC = window.VTC || {};
  if (!hotkeyInput || !recordHotkeyBtn) return;
  const t = window.VTC?.i18n?.t || ((k) => k);
  const note = document.getElementById('hotkey-note');
- hotkeyInput.value = 'Press key or mouse btn...';
+ hotkeyInput.value = t('hotkey.listening');
  hotkeyInput.style.borderColor = 'var(--primary)';
  recordHotkeyBtn.textContent = t('hotkey.listening');
  if (note) note.textContent = t('hotkey.listeningNote');
@@ -251,7 +251,12 @@ window.VTC = window.VTC || {};
  const res = (payload && typeof payload === 'object') ? payload : { result: 'ok', hotkey: payload };
  if (res.result === 'ok') {
  hotkeyInput.value = res.hotkey || (await window.api?.getHotkey());
- if (note) note.innerHTML = '<span style="color: #10b981;">✓ ' + t('hotkey.updated') + '</span>';
+ if (note) {
+ const span = document.createElement('span');
+ span.style.color = '#10b981';
+ span.textContent = '✓ ' + t('hotkey.updated');
+ note.replaceChildren(span);
+ }
  setTimeout(() => {
  if (note && note.textContent.includes('✓')) note.textContent = t('hotkey.note');
  }, 3000);

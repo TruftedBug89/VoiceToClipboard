@@ -468,6 +468,16 @@ function createLiveDictation(deps) {
   async function end(sessionId, { cancel = false } = {}) {
     const session = sessions.get(sessionId);
     if (!session) return { success: false, code: 'NO_SESSION' };
+    if (session.endPromise) {
+      if (cancel) {
+        session.cancelled = true;
+        clearTimeout(session.idleTimer);
+        sessions.delete(sessionId);
+        if (session.engine === 'local' && session.releaseModel) deps.sttService.unloadAll?.().catch(() => {});
+        return { success: true, cancelled: true, text: '' };
+      }
+      return session.endPromise;
+    }
     session.ending = true;
     clearTimeout(session.idleTimer);
     if (cancel) {
@@ -476,11 +486,14 @@ function createLiveDictation(deps) {
       if (session.engine === 'local' && session.releaseModel) deps.sttService.unloadAll?.().catch(() => {});
       return { success: true, cancelled: true, text: '' };
     }
-    for (const range of session.segmenter.flush()) enqueue(session, range);
-    await session.queue;
-    if (!session.cancelled && session.unconfirmedFrom !== null) await finalPass(session);
-    sessions.delete(sessionId);
-    return finish(session);
+    session.endPromise = (async () => {
+      for (const range of session.segmenter.flush()) enqueue(session, range);
+      await session.queue;
+      if (!session.cancelled && session.unconfirmedFrom !== null) await finalPass(session);
+      sessions.delete(sessionId);
+      return finish(session);
+    })();
+    return session.endPromise;
   }
 
   /** Drops every session without delivering anything. Used while the app quits. */

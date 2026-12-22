@@ -106,7 +106,7 @@ window.VTC.modelPicker = (() => {
         select.value = choices.includes(value) ? value : window.VTC.i18n.uiLang === 'es' ? 'es' : 'en';
     }
 
-    function close() { dialog.close(); }
+    function close() { if (dialog?.open) dialog.close(); }
 
     function bind(onSelect, reload) {
         selectModel = onSelect;

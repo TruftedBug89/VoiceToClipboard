@@ -124,7 +124,8 @@ function createLiveSegmenter({
         blocks.push(block);
         blockStarts.push(start);
         total += block.length;
-        const speaking = (Number.isFinite(level) ? level : 0) > thresholdFor(level);
+        const safeLevel = Number.isFinite(level) ? level : 0;
+        const speaking = safeLevel > thresholdFor(safeLevel);
 
         if (speaking) {
             if (speakingStreak === 0) streakStart = start;

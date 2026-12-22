@@ -95,6 +95,12 @@ function sendEnter() {
  }
 }
 
+function makeInput(ki) {
+ return process.arch === 'x64'
+ ? { type: INPUT_KEYBOARD, padding: 0, ki, dummy: 0 }
+ : { type: INPUT_KEYBOARD, ki, dummy: 0 };
+}
+
 function typeUnicodeText(text) {
  if (!api || !api.sendInput) return false;
  if (typeof text !== 'string' || text.length === 0) return true;
@@ -106,32 +112,50 @@ function typeUnicodeText(text) {
  if (ch === '\r') {
  if (i + 1 < text.length && text[i + 1] === '\n') continue;
  inputs.push(
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: VK_RETURN, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 }, dummy: 0 },
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, dummy: 0 }
+ makeInput({ wVk: VK_RETURN, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 }),
+ makeInput({ wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 })
  );
  } else if (ch === '\n') {
  inputs.push(
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: VK_RETURN, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 }, dummy: 0 },
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, dummy: 0 }
+ makeInput({ wVk: VK_RETURN, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 }),
+ makeInput({ wVk: VK_RETURN, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 })
  );
  } else {
  const codeUnit = text.charCodeAt(i);
  inputs.push(
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 }, dummy: 0 },
- { type: INPUT_KEYBOARD, padding: 0, ki: { wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, dummy: 0 }
+ makeInput({ wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 }),
+ makeInput({ wVk: 0, wScan: codeUnit, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 })
  );
  }
  }
 
  const batchSize = 100;
  const inputStructSize = koffi.sizeof('INPUT');
- for (let b = 0; b < inputs.length; b += batchSize) {
- const chunk = inputs.slice(b, b + batchSize);
- const sent = api.sendInput(chunk.length, chunk, inputStructSize);
- if (sent !== chunk.length) {
- console.warn(`[win32] SendInput partial send: ${sent}/${chunk.length}`);
- if (sent === 0) return false;
+ let sentAny = false;
+ let offset = 0;
+ while (offset < inputs.length) {
+ let end = Math.min(inputs.length, offset + batchSize);
+ // Keep UTF-16 surrogate pairs in the same batch (each code unit is 2 INPUTs: down + up).
+ if (end < inputs.length && end - offset > 2) {
+ const last = inputs[end - 1];
+ if (last.ki.dwFlags === (KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) && last.ki.wScan >= 0xD800 && last.ki.wScan <= 0xDBFF) {
+ end -= 2;
  }
+ }
+ let remaining = inputs.slice(offset, end);
+ let retries = 0;
+ while (remaining.length > 0) {
+ const sent = api.sendInput(remaining.length, remaining, inputStructSize);
+ if (sent > 0) sentAny = true;
+ if (sent === remaining.length) break;
+ console.warn(`[win32] SendInput partial send: ${sent}/${remaining.length}`);
+ if (sent === 0 || ++retries > 5) {
+ if (!sentAny) return false;
+ return true;
+ }
+ remaining = remaining.slice(sent);
+ }
+ offset = end;
  }
  return true;
  } catch (err) {

@@ -64,7 +64,22 @@ function finishCapture(result, hotkeyStr) {
 }
 
 function settleHotkeyCapture() {
- finishCapture(CAPTURE_RESULT.ok, currentHotkeyString());
+ finishCapture(CAPTURE_RESULT.cancelled, currentHotkeyString());
+}
+
+function commitCapturedHotkey(hk) {
+ if (hotkeyCaptureTimeout) {
+ clearTimeout(hotkeyCaptureTimeout);
+ hotkeyCaptureTimeout = null;
+ }
+ isRecordingHotkey = false;
+ applyHotkeyConfig(hk);
+ saveConfig({ customHotkey: hk });
+ if (hotkeyPromiseResolve) {
+ const finish = hotkeyPromiseResolve;
+ hotkeyPromiseResolve = null;
+ finish({ result: CAPTURE_RESULT.ok, hotkey: formatHotkey(hk) });
+ }
 }
 
 function startRecordingHotkey() {
@@ -107,15 +122,7 @@ function initHotkeys({ onToggleRecording = () => {} } = {}) {
  return;
  }
  const hk = { type: 'keyboard', keycode: e.keycode, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
- if (hotkeyCaptureTimeout) { clearTimeout(hotkeyCaptureTimeout); hotkeyCaptureTimeout = null; }
- isRecordingHotkey = false;
- applyHotkeyConfig(hk);
- saveConfig({ customHotkey: hk });
- if (hotkeyPromiseResolve) {
- const finish = hotkeyPromiseResolve;
- hotkeyPromiseResolve = null;
- finish({ result: CAPTURE_RESULT.ok, hotkey: formatHotkey(hk) });
- }
+ commitCapturedHotkey(hk);
  return;
  }
 
@@ -138,15 +145,7 @@ function initHotkeys({ onToggleRecording = () => {} } = {}) {
  if (isRecordingHotkey) {
  if (e.button === 1 && !e.ctrlKey && !e.altKey && !e.shiftKey) return;
  const hk = { type: 'mouse', button: e.button, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
- if (hotkeyCaptureTimeout) { clearTimeout(hotkeyCaptureTimeout); hotkeyCaptureTimeout = null; }
- isRecordingHotkey = false;
- applyHotkeyConfig(hk);
- saveConfig({ customHotkey: hk });
- if (hotkeyPromiseResolve) {
- const finish = hotkeyPromiseResolve;
- hotkeyPromiseResolve = null;
- finish({ result: CAPTURE_RESULT.ok, hotkey: formatHotkey(hk) });
- }
+ commitCapturedHotkey(hk);
  return;
  }
 

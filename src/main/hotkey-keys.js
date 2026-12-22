@@ -5,7 +5,7 @@
 // 'Escape', 'Minus', 'NumPad1', 'BracketLeft', etc.
 
 const CAPTURABLE_NAMES = new Set([
-    'Backspace', 'Tab', 'Enter', 'Space', 'CapsLock', 'Escape',
+    'Backspace', 'Tab', 'Enter', 'Space', 'CapsLock',
     'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown',
     'Up', 'Down', 'Left', 'Right',
     'Minus', 'Equal', 'BracketLeft', 'BracketRight', 'Semicolon',

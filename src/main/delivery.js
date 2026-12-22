@@ -154,9 +154,18 @@ function pasteToTarget(target, text, pressEnter = false) {
  }, 80);
 }
 
-function maybeShowPasteToast(text) {
+function isPasswordTarget(target) {
+ try {
+ return !!(target && typeof win32.getFocusInfo === 'function' && win32.getFocusInfo(target)?.password);
+ } catch (e) {
+ return false;
+ }
+}
+
+function maybeShowPasteToast(text, explicitTarget = lastExternalHwnd) {
  if (!win32.available) return;
- if (!lastExternalHwnd || !win32.isWindow(lastExternalHwnd)) return;
+ const target = explicitTarget;
+ if (!target || !win32.isWindow(target) || isPasswordTarget(target)) return;
  const clean = String(text || '').trim();
  if (!clean) return;
  if (pasteToast) { try { pasteToast.close(); } catch (e) {} }
@@ -176,7 +185,7 @@ function maybeShowPasteToast(text) {
  if (toastSettled) return;
  toastSettled = true;
  const config = loadConfig();
- pasteToTarget(lastExternalHwnd, clean, !!config.pressEnter);
+ pasteToTarget(target, clean, !!config.pressEnter);
  };
  t.on('click', pasteOnce);
  t.on('action', pasteOnce);
@@ -184,19 +193,21 @@ function maybeShowPasteToast(text) {
  t.show();
 }
 
-function maybeShowPasteBubble(text) {
+function maybeShowPasteBubble(text, explicitTarget = lastExternalHwnd) {
  if (!win32.available) return;
- if (!lastExternalHwnd || !win32.isWindow(lastExternalHwnd)) return;
+ const target = explicitTarget;
+ if (!target || !win32.isWindow(target) || isPasswordTarget(target)) return;
  const clean = String(text || '').trim();
  if (!clean) return;
  bubbleText = clean;
- bubbleTarget = lastExternalHwnd;
+ bubbleTarget = target;
  bubblePendingText = clean;
  ensureBubbleWindow();
  if (!bubbleWindow || bubbleWindow.isDestroyed()) return;
  positionBubbleNear();
  if (!bubbleWindow.webContents.isLoading()) {
  bubbleWindow.webContents.send('bubble-set-text', bubblePayload(bubbleText));
+ bubblePendingText = '';
  }
  bubbleWindow.show();
  bubbleWindow.focus();
@@ -231,6 +242,10 @@ function deliverTranscriptionOutput(text) {
  const target = lastExternalHwnd;
  let typed = false;
  if (win32.available && target && win32.isWindow(target)) {
+ if (isPasswordTarget(target)) {
+ logger.warn('[delivery] target control is a password field; keeping transcript in clipboard only');
+ return { success: true, delivered: 'clipboard', typed: false, fallback: true };
+ }
  if (config.autotypeMethod === 'paste') {
  pasteToTarget(target, clean, !!config.pressEnter);
  typed = true;
@@ -244,11 +259,16 @@ function deliverTranscriptionOutput(text) {
  // duplicate partially typed text.
  typed = true;
  setTimeout(() => {
+ if (!win32.isWindow(target) || isPasswordTarget(target)) {
+ lastDeliveryTyped = false;
+ maybeShowPasteBubble(clean, target);
+ return;
+ }
  const ok = win32.typeUnicodeText(clean);
  if (!ok) {
  logger.warn('[delivery] unicode autotype injected nothing; falling back to paste bubble');
  lastDeliveryTyped = false;
- maybeShowPasteBubble(clean);
+ maybeShowPasteBubble(clean, target);
  return;
  }
  if (config.pressEnter) {
@@ -266,7 +286,7 @@ function deliverTranscriptionOutput(text) {
  }
 
  logger.warn('[delivery] autotype failed or target window invalid; falling back to paste bubble');
- maybeShowPasteBubble(clean);
+ maybeShowPasteBubble(clean, target);
  return { success: true, delivered: 'bubble', typed: false, fallback: true };
  }
 
@@ -294,6 +314,7 @@ module.exports = {
  maybeShowPasteToast,
  maybeShowPasteBubble,
  deliverTranscriptionOutput,
+ get bubbleWindow() { return bubbleWindow; },
  get lastDeliveryTyped() { return lastDeliveryTyped; },
  get lastExternalHwnd() { return lastExternalHwnd; },
  set lastExternalHwnd(v) { lastExternalHwnd = v; }

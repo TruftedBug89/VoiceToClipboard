@@ -79,7 +79,7 @@ function createTray(callbacks = {}) {
 }
 
 function updateTrayMenu(callbacks = {}) {
-    if (tray) {
+    if (tray && !tray.isDestroyed()) {
         const lang = getUiLanguage();
         tray.setToolTip(L('tray.tooltip', null, lang));
         tray.setContextMenu(trayMenuForState(trayState(), callbacks));
@@ -92,10 +92,10 @@ function trayState() {
 }
 
 function destroyTray() {
-    if (tray) {
+    if (tray && !tray.isDestroyed()) {
         tray.destroy();
-        tray = null;
     }
+    tray = null;
 }
 
 module.exports = {

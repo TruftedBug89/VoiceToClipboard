@@ -1,8 +1,6 @@
 // src/main/i18n.js
 // Offline bundled locales and translation helper for the main process.
 
-const { app } = require('electron');
-
 const LOCALES = {
     en: require('../../locales/en.json'),
     es: require('../../locales/es.json'),

@@ -61,10 +61,11 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
   const isWidget = (event) => !!windows.mainWindow && !windows.mainWindow.isDestroyed() &&
     event.sender === windows.mainWindow.webContents;
 
-  ipcMain.handle('live-begin', async (event, options = {}) => {
+  ipcMain.handle('live-begin', async (event, options) => {
     if (!isWidget(event)) return { ok: false, code: 'FORBIDDEN' };
+    const opts = options && typeof options === 'object' ? options : {};
     const config = loadConfig();
-    const engine = VALID_ENGINES.has(options.engine) ? options.engine : config.sttEngine;
+    const engine = VALID_ENGINES.has(opts.engine) ? opts.engine : config.sttEngine;
     if (engine === 'gemini' && getApiKeys().length === 0) return { ok: false, code: 'NO_API_KEY' };
     const modelKey = config.localModelKey;
     if (engine === 'local') {
@@ -82,7 +83,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     });
     if (captured) delivery.lastExternalHwnd = captured.hwnd;
 
-    const uiLanguage = typeof options.uiLanguage === 'string' ? options.uiLanguage : getUiLanguage();
+    const uiLanguage = typeof opts.uiLanguage === 'string' ? opts.uiLanguage : getUiLanguage();
     const sessionId = live.begin({ engine, modelKey, uiLanguage, target: captured, hint: localHint(config, uiLanguage) });
     const targetKind = captured ? (captured.password ? 'password' : 'field') : 'none';
     logger.info(`[main] live START | engine: ${engine} | model: ${modelKey} | target: ${targetKind} | session: ${sessionId}`);

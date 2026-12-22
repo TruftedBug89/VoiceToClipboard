@@ -335,3 +335,16 @@ test('fallback live target still blocks password controls and tolerates null foc
     assert.ok(captured);
     assert.equal(captured.focusAddress, null);
 });
+
+test('concurrent end() calls share one finalization and never double-save or double-type', async () => {
+    const { live, calls } = makeRig();
+    const id = live.begin({ engine: 'local', target });
+    say(live, id);
+    const [a, b] = await Promise.all([live.end(id), live.end(id)]);
+    assert.equal(a.success, true);
+    assert.equal(b.success, true);
+    assert.equal(a.text, b.text);
+    assert.equal(calls.history.length, 1);
+    assert.equal(calls.clipboard.length, 1);
+    assert.equal(calls.fallback.length, 0);
+});

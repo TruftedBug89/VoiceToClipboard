@@ -4,7 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 const { canonicalUserDataPath, modelsDir } = require('./config-store');
-const { logger } = require('../../logger');
 
 const MAX_CACHE_BYTES = 200 * 1024 * 1024;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
@@ -77,7 +76,7 @@ async function cleanupJunk(sttService) {
  // 5. Log files: drop anything older than a week or larger than 5 MB
  const logEntries = await fs.promises.readdir(canonicalUserDataPath).catch(() => []);
  for (const name of logEntries) {
- if (!/\.(log|txt)$/i.test(name)) continue;
+ if (!/\.(log(\.\d+)?|txt)$/i.test(name)) continue;
  const full = path.join(canonicalUserDataPath, name);
  try {
  const stat = await fs.promises.stat(full);

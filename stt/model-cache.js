@@ -171,22 +171,51 @@ function headRemoteSize(url, redirectCount = 0, abortSignal = null) {
  }
  return new Promise((resolve, reject) => {
  const httpModule = https;
- const request = httpModule.request(url, { method: 'HEAD' }, response => {
+ let settled = false;
+ let request = null;
+ const cleanup = () => {
+ if (abortSignal) {
+ try { abortSignal.removeEventListener('abort', onAbort); } catch (e) {}
+ }
+ };
+ const fail = (err) => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ if (request) { try { request.destroy(); } catch (e) {} }
+ reject(err);
+ };
+ const onAbort = () => fail(new Error('Download cancelled.'));
+ if (abortSignal) abortSignal.addEventListener('abort', onAbort, { once: true });
+ request = httpModule.request(url, { method: 'HEAD' }, response => {
+ if (abortSignal?.aborted) {
+ response.resume();
+ fail(new Error('Download cancelled.'));
+ return;
+ }
  if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
  response.resume();
+ cleanup();
  const targetUrl = new URL(response.headers.location, url).toString();
- headRemoteSize(targetUrl, redirectCount + 1, abortSignal).then(resolve, reject);
+ headRemoteSize(targetUrl, redirectCount + 1, abortSignal).then(
+ size => { if (!settled) { settled = true; resolve(size); } },
+ fail
+ );
  return;
  }
  response.resume();
  if (response.statusCode !== 200) {
- reject(new Error(`Model mirror probe failed with HTTP ${response.statusCode}.`));
+ fail(new Error(`Model mirror probe failed with HTTP ${response.statusCode}.`));
  return;
  }
+ if (!settled) {
+ settled = true;
+ cleanup();
  resolve(Number(response.headers['content-length']) || 0);
+ }
  });
  request.setTimeout(30000, () => request.destroy(new Error('Model mirror probe timed out.')));
- request.on('error', reject);
+ request.on('error', fail);
  request.end();
  });
 }
@@ -260,12 +289,39 @@ async function extractArchive(archivePath, destination, archiveType = 'tar', exp
  const bz2 = require('unbzip2-stream');
  await new Promise((resolve, reject) => {
  if (abortSignal?.aborted) return reject(new Error('Download cancelled.'));
+ let settled = false;
  const source = fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 });
+ const decompressor = bz2();
  const unpack = new tar.Unpack({ cwd: destination, strict: true, filter });
- source.on('error', reject);
- unpack.on('error', reject);
- unpack.on('finish', resolve);
- source.pipe(bz2()).pipe(unpack);
+ const destroyAll = () => {
+ try { source.destroy(); } catch (e) {}
+ try { decompressor.destroy(); } catch (e) {}
+ try { unpack.destroy(); } catch (e) {}
+ };
+ const cleanup = () => {
+ if (abortSignal) {
+ try { abortSignal.removeEventListener('abort', onAbort); } catch (e) {}
+ }
+ };
+ const fail = (err) => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ destroyAll();
+ reject(err);
+ };
+ const onAbort = () => fail(new Error('Download cancelled.'));
+ if (abortSignal) abortSignal.addEventListener('abort', onAbort, { once: true });
+ source.on('error', fail);
+ decompressor.on('error', fail);
+ unpack.on('error', fail);
+ unpack.on('finish', () => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ resolve();
+ });
+ source.pipe(decompressor).pipe(unpack);
  });
  return;
  }
@@ -466,7 +522,6 @@ class ModelCache {
  try {
  checkAbort();
  onProgress?.({ status: 'initiate', file: model.archiveName });
- let mirrorMode = false;
  try {
  const inFlightHasher = crypto.createHash('sha256');
  await downloadFile(model.downloadUrl, archivePath, data => onProgress?.({
@@ -495,7 +550,6 @@ class ModelCache {
  // when one is registered for this model.
  if (!model.mirrorBase) throw error;
  if (await pathExists(archivePath)) await fsp.rm(archivePath, { force: true });
- mirrorMode = true;
  await this._downloadMirror(model, extractedDir, onProgress, abortSignal);
  checkAbort();
  }
@@ -565,25 +619,30 @@ class ModelCache {
  // the GitHub release archive cannot be downloaded (flaky networks).
  async _downloadMirror(model, destDir, onProgress, abortSignal = null) {
  const base = model.mirrorBase.replace(/\/+$/, '');
+ const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
  const sizes = {};
  let totalBytes = 0;
  for (const file of model.expectedFiles) {
  if (abortSignal?.aborted) throw new Error('Download cancelled.');
- const url = `${base}/${encodeURIComponent(file)}`;
+ const url = `${base}/${encodePath(file)}`;
  const size = await headRemoteSize(url, 0, abortSignal);
  sizes[file] = size;
  totalBytes += size;
  }
+ let completedBytes = 0;
  for (const file of model.expectedFiles) {
  if (abortSignal?.aborted) throw new Error('Download cancelled.');
- const url = `${base}/${encodeURIComponent(file)}`;
+ const url = `${base}/${encodePath(file)}`;
  const dest = path.join(destDir, file);
+ await fsp.mkdir(path.dirname(dest), { recursive: true });
+ const fileTotal = totalBytes || sizes[file] || model.downloadBytes || 0;
  await downloadFile(url, dest, data => onProgress?.({
  status: 'progress',
- file,
- loaded: data.loaded,
- total: data.total || sizes[file] || totalBytes || model.downloadBytes || 0
+ file: model.archiveName || file,
+ loaded: completedBytes + data.loaded,
+ total: fileTotal
  }), 0, abortSignal);
+ completedBytes += sizes[file] || (await fsp.stat(dest)).size;
  await verifyMirrorFile(model, file, dest);
  }
  }

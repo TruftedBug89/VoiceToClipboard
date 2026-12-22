@@ -6,17 +6,10 @@ window.VTC = window.VTC || {};
 (function () {
  const isSettingsWindow = new URLSearchParams(window.location.search).get('settings') === '1';
 
- // CRITICAL: mirrors stt/config.js WIDGET_STYLES. The renderer cannot
- // require() main-process modules, and this identifier was previously
- // undefined here, so the whole IIFE threw ReferenceError at the final
- // window.VTC.settings export - leaving EVERY window.VTC.settings.* call
- // in renderer.js dead (empty model dropdown, unsynced engine segment).
+ // Mirrors stt/config.js WIDGET_STYLES (renderer cannot require main-process modules).
  const WIDGET_STYLES = Object.freeze(['crimson', 'ocean', 'aurora', 'terminal']);
 
  let currentWidgetStyle = 'crimson';
- // Legacy marker from an earlier pre-paint bootstrap script; nothing sets it
- // anymore, but keep the guard so a stray attribute can't force a repaint.
- let bootstrapStylePending = document.documentElement.getAttribute('data-bootstrap-widget-style');
  let refreshRequestId = 0;
  let lastFocusedBeforeSettings = null;
  let selectedEngine = 'local';
@@ -26,7 +19,7 @@ window.VTC = window.VTC || {};
  let systemRamGB = null;
  let currentSttConfig = null;
  let activeDownloadKey = null;
- let downloadSpinnerEl = null;
+ let hideProgressTimer = null;
  let autoSaveTimer = null;
  let settingsSaveQueue = Promise.resolve();
  let pasteKeyVal = ' ';
@@ -222,7 +215,7 @@ window.VTC = window.VTC || {};
  }
 
  function renderModelCardAction(model) {
- if (!modelCardAction) return;
+ if (!modelCardAction || !model) return;
  const t = window.VTC?.i18n?.t || ((k) => k);
  modelCardAction.replaceChildren();
  if (!model.verified) {
@@ -256,7 +249,15 @@ window.VTC = window.VTC || {};
  removeBtn.className = 'btn-secondary';
  removeBtn.textContent = t('model.remove');
  removeBtn.addEventListener('click', async () => {
- await window.api?.removeLocalModel(model.key);
+ removeBtn.disabled = true;
+ try {
+ const res = await window.api?.removeLocalModel(model.key);
+ if (res && res.success === false) {
+ console.warn('[render] Failed to remove model:', res.error || res.code);
+ }
+ } catch (e) {
+ console.warn('[render] Failed to remove model:', e);
+ }
  await loadModelCatalog();
  checkModelStatus();
  });
@@ -296,6 +297,7 @@ window.VTC = window.VTC || {};
  removeDownloadSpinner();
  if (activeDownloadKey) return;
  activeDownloadKey = modelKey;
+ if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
  const downloadStartedAt = Date.now();
 
  if (modelDownloadProgress) modelDownloadProgress.style.display = 'block';
@@ -381,9 +383,11 @@ window.VTC = window.VTC || {};
  activeDownloadKey = null;
 
  if (res?.success) {
+ const downloadedModel = (Array.isArray(modelCatalog) ? modelCatalog : []).find(m => m.key === modelKey);
+ const savedTier = downloadedModel?.tier || localTierSelect?.value || 'light';
  await window.api?.saveSttConfig({
  sttEngine: 'local',
- localTier: localTierSelect?.value || 'light',
+ localTier: savedTier,
  localLanguage: speechLanguage.value || 'auto',
  autoStopEnabled: autoStopCheckbox?.checked || false,
  autoStopSeconds: parseFloat(autoStopSecondsSelect?.value || '3.5'),
@@ -411,9 +415,12 @@ window.VTC = window.VTC || {};
  updateLocalModelUi();
  buildModelDropdown();
  renderModelCard();
- setTimeout(() => {
+ hideProgressTimer = setTimeout(() => {
+ hideProgressTimer = null;
+ if (!activeDownloadKey) {
  if (modelDownloadProgress) modelDownloadProgress.style.display = 'none';
  if (modelDownloadBar) modelDownloadBar.style.width = '0%';
+ }
  }, 1600);
  } else {
  removeDownloadSpinner();
@@ -430,7 +437,8 @@ window.VTC = window.VTC || {};
  modelCardStatus.className = 'status-pill download-needed';
  }
  renderModelCardAction(modelForSelection());
- setTimeout(() => {
+ hideProgressTimer = setTimeout(() => {
+ hideProgressTimer = null;
  if (!activeDownloadKey && modelDownloadProgress) {
  modelDownloadProgress.style.display = 'none';
  }
@@ -504,8 +512,6 @@ window.VTC = window.VTC || {};
 
  function setWidgetStyle(style, { save = true } = {}) {
  const s = WIDGET_STYLES.includes(style) ? style : 'crimson';
- bootstrapStylePending = null;
- document.documentElement.removeAttribute('data-bootstrap-widget-style');
  currentWidgetStyle = s;
  applyWidgetStyle(s);
  if (save) autoSaveSettings();
@@ -533,17 +539,6 @@ window.VTC = window.VTC || {};
  const idleOpacity = typeof snapshot.idleOpacity === 'number' ? Math.round(snapshot.idleOpacity * 100) : 65;
  window.VTC.panels.syncMotion(snapshot.smoothMotion);
  applyIdleFadeState(snapshot.idleFadeEnabled, idleOpacity);
- if (WIDGET_STYLES.includes(bootstrapStylePending)) {
- // Theme bootstrap ran before first paint. Treat it as the startup
- // source of truth even if a queued config write makes this later
- // snapshot differ; otherwise the widget visibly morphs at boot.
- currentWidgetStyle = bootstrapStylePending;
- const picker = document.getElementById('style-picker');
- if (picker) markActiveSwatch(picker, currentWidgetStyle);
- bootstrapStylePending = null;
- document.documentElement.removeAttribute('data-bootstrap-widget-style');
- return;
- }
  if (typeof snapshot.widgetStyle === 'string') {
  currentWidgetStyle = WIDGET_STYLES.includes(snapshot.widgetStyle) ? snapshot.widgetStyle : 'crimson';
  applyWidgetStyle(currentWidgetStyle);
@@ -679,7 +674,7 @@ window.VTC = window.VTC || {};
  refreshRequestId++;
  const indicator = document.querySelector('.autosave-status');
  const t = window.VTC.i18n.t;
- indicator.textContent = t('footer.saving');
+ if (indicator) indicator.textContent = t('footer.saving');
  const save = async () => {
  try {
  const engine = selectedEngine;
@@ -728,9 +723,9 @@ window.VTC = window.VTC || {};
  historyEnabled: historyEnabledCheckbox ? historyEnabledCheckbox.checked : false
  });
  if (!saved?.success) throw new Error('Save failed');
- indicator.textContent = t('footer.autosaved');
+ if (indicator) indicator.textContent = t('footer.autosaved');
  } catch {
- indicator.textContent = t('footer.failed');
+ if (indicator) indicator.textContent = t('footer.failed');
  }
  };
  runQueuedSettingsSave = save;
@@ -758,16 +753,20 @@ window.VTC = window.VTC || {};
  window.VTC?.recording?.setStatus('err', 'DOWNLOAD MODEL');
  } else if (statusBadge && (statusBadge.textContent.includes(tr('DOWNLOAD MODEL')) || statusBadge.textContent.includes(tr('MODEL NOT DOWNLOADED')) || statusBadge.textContent.includes(tr('MODEL UNAVAILABLE')))) {
  window.VTC?.recording?.setStatus('done', '✓ MODEL READY');
- setTimeout(() => window.VTC?.recording?.hideStatus(), 2000);
+ setTimeout(() => {
+ if (!window.VTC?.recording?.isRecording && !window.VTC?.recording?.isStartingRecording) {
+ window.VTC?.recording?.hideStatus();
+ }
+ }, 2000);
  }
  }
  }
 
- async function refreshSettingsUi(snapshot = null) {
+ async function refreshSettingsUi(snapshot = null, { checkEnvKey = false } = {}) {
  if (snapshot && autoSaveTimer) return;
  const requestId = ++refreshRequestId;
  const t = window.VTC?.i18n?.t || ((k) => k);
- if (requestId === 1) await window.api?.refreshEnvApiKey?.().catch(() => {});
+ if (checkEnvKey || requestId === 1) await window.api?.refreshEnvApiKey?.().catch(() => {});
  if (!modelCatalog || !modelCatalog.length) {
  await loadModelCatalog().catch(() => {});
  }
@@ -876,15 +875,17 @@ window.VTC = window.VTC || {};
  if (sttConfig?.sttEngine === 'gemini') {
  const cooldowns = await window.api?.getGeminiCooldowns?.() || {};
  const keyNote = document.getElementById('cooldown-note');
+ if (keyNote) {
  keyNote.textContent = '';
  const activeKeys = Number(cooldowns.keysActive) || 0;
  const activeModels = Number(cooldowns.modelsActive) || 0;
- if (keyNote && (activeKeys > 0 || activeModels > 0)) {
+ if (activeKeys > 0 || activeModels > 0) {
  keyNote.textContent = t('gemini.cooldownState', {
  keys: activeKeys,
  models: activeModels,
  s: cooldowns.nextRetryInSec || cooldowns.retryInSec || 0
  });
+ }
  }
  }
 
@@ -905,7 +906,7 @@ window.VTC = window.VTC || {};
  closeModalBtn?.focus();
  if (pendingExternalActivation) {
  pendingExternalActivation = false;
- refreshSettingsUi().catch(() => {});
+ refreshSettingsUi(null, { checkEnvKey: true }).catch(() => {});
  }
  return;
  }
@@ -917,7 +918,7 @@ window.VTC = window.VTC || {};
  window.VTC?.interaction?.refreshMouseIgnore();
  // Refreshing fields does not change modal-body.scrollTop, so users can
  // interact with controls without being bounced back to the beginning.
- refreshSettingsUi().catch(() => {});
+ refreshSettingsUi(null, { checkEnvKey: true }).catch(() => {});
  requestAnimationFrame(() => closeModalBtn?.focus());
  }
 
@@ -1045,7 +1046,8 @@ window.VTC = window.VTC || {};
  }
  if (pasteKeyInputEl) {
  pasteKeyInputEl.addEventListener('keydown', (e) => {
- if (['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+ if (['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'Escape', 'Enter', 'Backspace', 'Delete'].includes(e.key)) return;
+ if (/^F([1-9]|1\d|2[0-4])$/.test(e.key) || e.key.length > 12) return;
  e.preventDefault();
  pasteKeyVal = e.key;
  pasteKeyInputEl.value = e.key === ' ' ? 'SPACE' : e.key.toUpperCase();

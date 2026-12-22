@@ -127,3 +127,10 @@ test('slice reproduces the pushed samples across block boundaries', () => {
     for (let i = 0; i < middle.length; i += 97) assert.equal(middle[i], source[1000 + i]);
     assert.deepEqual([...segmenter.slice(-50, 10)], [...source.subarray(0, 10)]);
 });
+
+test('non-finite mic levels never poison noiseFloor with NaN', () => {
+    const segmenter = createLiveSegmenter();
+    segmenter.push(new Float32Array(BLOCK), NaN);
+    const closed = [...push(segmenter, SPEECH, 5, 0.3), ...push(segmenter, QUIET, 10, 0), ...segmenter.flush()];
+    assert.ok(closed.length >= 1, 'speech after NaN level must still be segmented');
+});
