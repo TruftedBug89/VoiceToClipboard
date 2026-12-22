@@ -50,6 +50,7 @@ const {
 const { validateSttConfig, WIDGET_STYLES } = require('../../stt/config');
 const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
 const { mapUiLanguage, LOCALES, L } = require('./i18n');
+const { resolveCaretMicSettings } = require('./caret-mic-settings');
 const { cooldownSummary } = require('./gemini');
 const { refreshGeminiApiKeyFromEnvironment } = require('./env-refresh');
 const { logger } = require('../../logger');
@@ -63,7 +64,7 @@ let lastErrorText = '';
  * @param {import('../../stt').SttService} context.sttService
  * @param {Function} context.updateTray
  */
-function registerIpcHandlers({ sttService, updateTray = () => {} }) {
+function registerIpcHandlers({ sttService, updateTray = () => {}, caretMic = null, updater = null }) {
  // ─── API Key & STT Config ───────────────────────────────────────────────
  ipcMain.handle('get-api-key-status', () =>
  sourceStatus(loadConfig(), process.env.GEMINI_API_KEY?.trim()));
@@ -86,6 +87,72 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  ipcMain.handle('mark-first-run-done', () => {
  saveConfig({ firstRunDone: true });
  return { ok: true };
+ });
+
+ // Experimental input mic pill: enable toggle and all appearance/behavior options in one save.
+ ipcMain.handle('save-caret-mic-settings', async (event, payload = {}) => {
+ const sender = event.sender;
+ const allowed = [windows.mainWindow, windows.settingsWindow]
+ .some(window => window && !window.isDestroyed() && window.webContents === sender);
+ if (!allowed) return { success: false };
+ const existing = loadConfig();
+ const body = payload && typeof payload === 'object' ? payload : {};
+ const enabled = body.enabled !== undefined ? body.enabled !== false : existing.caretMic === true;
+ const incoming = body.settings && typeof body.settings === 'object' ? body.settings : body;
+ const settings = resolveCaretMicSettings({
+ ...resolveCaretMicSettings(existing.caretMicSettings),
+ ...incoming
+ });
+ const success = saveConfig({ caretMic: enabled, caretMicSettings: settings });
+ if (!success) return { success: false };
+ caretMic?.refresh?.();
+ await broadcastSettingsChanged(sttService, updateTray);
+ return { success: true, enabled, settings };
+ });
+
+ // ─── Opt-in GitHub Releases Updater ─────────────────────────────────────
+ const isAppWindow = (event) => [windows.mainWindow, windows.settingsWindow]
+   .some(w => w && !w.isDestroyed() && w.webContents === event.sender);
+ const isSettingsWindow = (event) => !!windows.settingsWindow && !windows.settingsWindow.isDestroyed() &&
+   windows.settingsWindow.webContents === event.sender;
+
+ ipcMain.handle('get-update-state', (event) => {
+   if (!isAppWindow(event) || !updater) return null;
+   return updater.getState();
+ });
+ ipcMain.handle('check-for-updates', (event, manual = true) => {
+   if (!isAppWindow(event) || !updater) return null;
+   return updater.checkForUpdates({ manual: manual !== false });
+ });
+ ipcMain.handle('download-update', (event) => {
+   if (!isSettingsWindow(event) || !updater) return { success: false, code: 'FORBIDDEN' };
+   return updater.downloadUpdate();
+ });
+ ipcMain.handle('cancel-update-download', (event) => {
+   if (!isSettingsWindow(event) || !updater) return null;
+   return updater.cancelDownload();
+ });
+ ipcMain.handle('install-update', (event) => {
+   if (!isSettingsWindow(event) || !updater) return { success: false, code: 'FORBIDDEN' };
+   return updater.installUpdate();
+ });
+ ipcMain.handle('revert-to-previous-update', (event) => {
+   if (!isSettingsWindow(event) || !updater) return { success: false, code: 'FORBIDDEN' };
+   return updater.revertToPrevious();
+ });
+ ipcMain.handle('skip-update-version', (event, version) => {
+   if (!isSettingsWindow(event) || !updater) return null;
+   return updater.skipVersion(typeof version === 'string' ? version : '');
+ });
+ ipcMain.handle('open-update-release', (event) => {
+   if (!isSettingsWindow(event) || !updater) return false;
+   return updater.openReleasePage();
+ });
+ ipcMain.handle('set-auto-check-updates', async (event, enabled) => {
+   if (!isSettingsWindow(event) || !updater) return null;
+   const next = updater.setAutoCheck(enabled !== false);
+   await broadcastSettingsChanged(sttService, updateTray);
+   return next;
  });
 
  ipcMain.on('prepare-local-recording', (event, active) => {
@@ -148,6 +215,7 @@ function registerIpcHandlers({ sttService, updateTray = () => {} }) {
  }
  if (stt.sttEngine !== existing.sttEngine || stt.localTier !== existing.localTier || stt.localLanguage !== existing.localLanguage ||
  (effectiveEcoMode && existing.ecoMode === false)) await sttService.unloadAll();
+ caretMic?.refresh?.();
  await broadcastSettingsChanged(sttService, updateTray);
  return { success: true };
  });

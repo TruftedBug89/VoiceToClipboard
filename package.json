@@ -40,6 +40,12 @@
   "build": {
     "appId": "com.voicetoclipboard.app",
     "productName": "VoiceToClipboard",
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US",
+      "es",
+      "zh-CN"
+    ],
     "npmRebuild": false,
     "electronFuses": {
       "runAsNode": false
@@ -82,9 +88,21 @@
       "bubble-preload.js",
       "bubble-renderer.js",
       "bubble.html",
+      "caret-mic.html",
+      "caret-mic-preload.js",
+      "caret-mic-renderer.js",
       "logger.js",
       "src/**/*",
-      "styles/**/*"
+      "styles/**/*",
+      "!node_modules/koffi/build/koffi/!(win32_x64)/**/*",
+      "!node_modules/koffi/src/**/*",
+      "!node_modules/koffi/doc/**/*",
+      "!node_modules/koffi/test/**/*",
+      "!node_modules/uiohook-napi/prebuilds/!(win32-x64)/**/*",
+      "!node_modules/**/*.map",
+      "!node_modules/**/*.d.ts",
+      "!node_modules/**/*.md",
+      "!node_modules/**/*.pdb"
     ],
     "portable": {
       "artifactName": "${productName}-${version}-portable.${ext}"

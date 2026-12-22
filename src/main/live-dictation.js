@@ -12,29 +12,16 @@ const { createPhraseAgreement, formatJoinPiece } = require('../../stt/live-agree
 const { getModel } = require('../../stt/model-registry');
 const { pcmToWav } = require('../../stt/audio');
 const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
-
-// A session whose audio stopped arriving without an end request is finalized on its own.
-const IDLE_TIMEOUT_MS = 5000;
-// Two seconds of 16 kHz Float32 audio, the largest block accepted from the renderer.
-const MAX_BLOCK_BYTES = 16000 * 4 * 2;
-// Shorter audio than this is treated as a click and not sent to a recognizer.
-const MIN_CHUNK_SAMPLES = Math.round(16000 * 0.15);
-// Cloud phrases cost quota. After this many incremental requests the rest waits for one final pass.
-const GEMINI_MAX_INCREMENTAL = 4;
-const SAMPLE_RATE = 16000;
-// Benchmarked on 12 saved recordings (391s): pauseMs=1500 cuts premature periods in half and
-// improves accuracy over 650ms. Rolling at 260ms updates the live caption ~3.8x/s while LA-4 +
-// holdTail=2 keeps a ~1s stability gate before committing words to the target field.
-const TUNING = {
-  local: {
-    pauseMs: 1500, minSpeechMs: 160, giveUpMs: 4000, maxSegmentMs: 12000,
-    rollIntervalMs: 260, minRollMs: 300, agreeN: 4, holdTail: 2
-  },
-  gemini: {
-    pauseMs: 1500, minSpeechMs: 900, giveUpMs: 6000, maxSegmentMs: 20000,
-    rollIntervalMs: 0, minRollMs: 0, agreeN: 3, holdTail: 2
-  }
-};
+const {
+  IDLE_TIMEOUT_MS,
+  MAX_BLOCK_BYTES,
+  MIN_CHUNK_SAMPLES,
+  GEMINI_MAX_INCREMENTAL,
+  SAMPLE_RATE,
+  LIVE_IDLE_UNLOAD_MS,
+  TUNING,
+  joinPhrase
+} = require('../../stt/live-tuning');
 
 function defaultIsFastModel(modelKey) {
   try {
@@ -42,17 +29,6 @@ function defaultIsFastModel(modelKey) {
   } catch {
     return false;
   }
-}
-
-/**
- * Joins a newly recognized phrase onto the transcript with a single separating space.
- * @param {string} existing
- * @param {string} addition
- * @returns {string}
- */
-function joinPhrase(existing, addition) {
-  if (!existing) return addition;
-  return /\s$/.test(existing) ? existing + addition : `${existing} ${addition}`;
 }
 
 /**
@@ -73,10 +49,14 @@ function joinPhrase(existing, addition) {
  * @param {() => void} [deps.pressEnter]
  * @param {number} [deps.maxGeminiChunks]
  * @param {number} [deps.idleTimeoutMs]
+ * @param {number} [deps.liveIdleUnloadMs] Keep the local model warm this long after a session.
+ * @param {number} [deps.focusRetryDelayMs] Pause after restoring the target before typing held words.
  */
 function createLiveDictation(deps) {
   const maxGeminiChunks = deps.maxGeminiChunks ?? GEMINI_MAX_INCREMENTAL;
   const idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+  const liveIdleUnloadMs = deps.liveIdleUnloadMs ?? LIVE_IDLE_UNLOAD_MS;
+  const focusRetryDelayMs = deps.focusRetryDelayMs ?? 45;
   const checkFastModel = deps.isFastModel ?? defaultIsFastModel;
   const sessions = new Map();
   let nextId = 0;
@@ -110,6 +90,16 @@ function createLiveDictation(deps) {
 
   function hold(session, from) {
     if (session.unconfirmedFrom === null) session.unconfirmedFrom = from;
+  }
+
+  // Types text waiting in `session.held` as soon as the captured field is focusable again.
+  function flushHeld(session) {
+    if (!session.held || !canTypeInto(session)) return false;
+    if (!deps.typeInto(session.target, session.held)) return false;
+    session.typed += session.held;
+    session.held = '';
+    notify(session, 'typed', { text: session.text, draft: session.draft });
+    return true;
   }
 
   function degrade(session, code, stage) {
@@ -217,8 +207,9 @@ function createLiveDictation(deps) {
       result = null;
     }
     const elapsedMs = Date.now() - t0;
-    // Adaptive throttle: keep rolling decode below ~33% of real time on slower CPUs.
-    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * 2.5);
+    // Adaptive throttle: keep rolling decode from monopolizing the CPU on slower machines.
+    const throttle = session.tuning.rollThrottle || 2.5;
+    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * throttle);
     session.nextRollSample = Math.max(session.nextRollSample, end + Math.round(nextIntervalMs * SAMPLE_RATE / 1000));
     if (session.cancelled || session.ending || generation !== session.phraseGen || session.finalPending > 0) return;
     if (!result || !result.success || !result.text) return;
@@ -377,6 +368,7 @@ function createLiveDictation(deps) {
     const session = sessions.get(sessionId);
     if (!session || session.ending) return false;
     armIdle(session);
+    if (!session.ending) flushHeld(session);
     const closed = session.segmenter.push(block, level);
     for (const range of closed) enqueue(session, range);
     if (!closed.length) maybeScheduleRoll(session);
@@ -413,17 +405,40 @@ function createLiveDictation(deps) {
   async function finish(session) {
     if (session.cancelled) return { success: false, code: 'CANCELLED' };
     flushHeldPeriod(session);
+    // Copy the full transcript first so no delivery fallback can leave a fragment on the clipboard.
+    let copied = false;
+    if (session.text && session.keepClipboard) {
+      deps.copyToClipboard?.(session.text);
+      copied = true;
+    }
     let fallback = false;
     if (session.held) {
-      if (canTypeInto(session) && deps.typeInto(session.target, session.held)) {
-        session.typed += session.held;
-        session.held = '';
-      } else {
+      let typedHeld = flushHeld(session);
+      if (!typedHeld && session.target && !session.target.password && deps.focusTarget) {
+        // A stop click may have moved focus to our own window for a moment. Restore the locked
+        // field once before deciding the text cannot be typed there.
+        let restored = false;
+        try {
+          restored = deps.focusTarget(session.target) !== false;
+        } catch (e) { /* best effort */ }
+        if (restored && focusRetryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, focusRetryDelayMs));
+        }
+        typedHeld = flushHeld(session);
+      }
+      if (typedHeld) {
+        // Written and cleared by flushHeld above.
+      } else if (!session.typed) {
+        // Nothing reached the field yet: use the configured output action with the WHOLE text.
         fallback = true;
-        deps.deliverFallback(session.held);
+        deps.deliverFallback(session.text);
+      } else if (session.text && !copied) {
+        // Part of the text was already typed, so never inject the missing fragment elsewhere.
+        // Force-copy the full transcript even if alwaysCopyToClipboard is off so nothing is lost.
+        deps.copyToClipboard?.(session.text);
+        copied = true;
       }
     }
-    if (session.text && session.keepClipboard) deps.copyToClipboard?.(session.text);
     if (session.typed && session.pressEnter && !fallback) deps.pressEnter?.();
 
     let recordingPath = null;
@@ -441,7 +456,13 @@ function createLiveDictation(deps) {
       ).catch(() => {});
     }
     if (session.engine === 'local' && session.releaseModel) {
-      await Promise.resolve(deps.sttService.unloadAll?.()).catch(() => {});
+      // Keep the model warm briefly after live dictation: reloading it on every session adds
+      // about two seconds before the first typed word. The idle timer still frees the RAM later.
+      if (typeof deps.sttService.scheduleIdleUnload === 'function' && liveIdleUnloadMs > 0) {
+        deps.sttService.scheduleIdleUnload(liveIdleUnloadMs);
+      } else {
+        await Promise.resolve(deps.sttService.unloadAll?.()).catch(() => {});
+      }
     }
 
     if (!session.text) {
@@ -452,7 +473,8 @@ function createLiveDictation(deps) {
       success: true,
       text: session.text,
       model: session.model,
-      typed: session.typed.length > 0,
+      // Partial typing reports false so the widget says "✓ COPIED" instead of "✓ TYPED".
+      typed: session.typed.length > 0 && session.held.length === 0,
       typedChars: session.typed.length,
       heldChars: session.held.length,
       phrases: session.phrases,

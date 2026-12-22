@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { CONFIG_VERSION, migrateConfig, validateSttConfig, systemRamGB, recommendedTierForRam, WIDGET_STYLES, resolveGeminiModel } = require('../../stt/config');
 const { getModelKey } = require('../../stt/model-registry');
 const { mapUiLanguage, LOCALES } = require('./i18n');
+const { CARET_MIC_DEFAULTS, resolveCaretMicSettings } = require('./caret-mic-settings');
 
 function getAppDataRoot() {
     if (app && typeof app.getPath === 'function') {
@@ -223,6 +224,11 @@ async function getSettingsSnapshot(sttService) {
         autoStopSeconds: typeof config.autoStopSeconds === 'number' ? Math.max(1.5, Math.min(5, config.autoStopSeconds)) : 3.5,
         outputMode: config.outputMode || 'clipboard',
         liveDictation: config.liveDictation !== false,
+        caretMic: config.caretMic === true,
+        caretMicSettings: resolveCaretMicSettings(config.caretMicSettings),
+        caretMicDefaults: { ...CARET_MIC_DEFAULTS },
+        autoCheckUpdates: config.autoCheckUpdates !== false,
+        skippedUpdateVersion: typeof config.skippedUpdateVersion === 'string' ? config.skippedUpdateVersion : '',
         autotypeMethod: config.autotypeMethod || 'unicode',
         pressEnter: config.pressEnter === true,
         alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,

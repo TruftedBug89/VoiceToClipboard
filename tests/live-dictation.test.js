@@ -12,12 +12,13 @@ const SPEECH = 45;
 const QUIET = 3;
 
 function makeRig(overrides = {}) {
-    const calls = { typed: [], fallback: [], clipboard: [], updates: [], history: [], local: [], gemini: [], enter: 0, unloaded: 0, idle: 0 };
+    const calls = { typed: [], fallback: [], clipboard: [], updates: [], history: [], local: [], gemini: [], enter: 0, unloaded: 0, idle: 0, idleUnloads: [], focusRestores: 0 };
     const state = { focused: true };
     const deps = {
         sttService: {
             prepareRecording: async () => {},
             unloadAll: async () => { calls.unloaded++; },
+            scheduleIdleUnload: (ms) => { calls.idleUnloads.push(ms); },
             transcribe: async (request) => {
                 calls.local.push({
                     samples: request.pcm.length,
@@ -38,9 +39,15 @@ function makeRig(overrides = {}) {
             return true;
         },
         isTargetFocused: () => state.focused,
+        focusTarget: () => {
+            calls.focusRestores++;
+            if (overrides.focusTargetFixes) state.focused = true;
+            return !!overrides.focusTargetFixes;
+        },
+        focusRetryDelayMs: 0,
         deliverFallback: (text) => { calls.fallback.push(text); return {}; },
         copyToClipboard: (text) => calls.clipboard.push(text),
-        loadConfig: () => ({ silenceThreshold: 12, alwaysCopyToClipboard: true, outputMode: 'clipboard', pressEnter: overrides.pressEnter === true, saveRecordings: false, ecoMode: true, localModelKey: overrides.modelKey || 'omni-multilingual' }),
+        loadConfig: () => ({ silenceThreshold: 12, alwaysCopyToClipboard: overrides.alwaysCopyToClipboard !== false, outputMode: 'clipboard', pressEnter: overrides.pressEnter === true, saveRecordings: false, ecoMode: true, localModelKey: overrides.modelKey || 'omni-multilingual' }),
         onUpdate: (payload) => calls.updates.push(payload),
         onIdle: () => { calls.idle++; },
         isFastModel: overrides.isFastModel ?? (() => false),
@@ -91,7 +98,8 @@ test('phrases are typed in order while recording continues, then the session sum
     assert.equal(calls.history.length, 1);
     assert.equal(calls.history[0][0].text, 'Hello world hello world');
     assert.equal(calls.history[0][1].engine, 'local');
-    assert.equal(calls.unloaded, 1, 'eco mode releases the model when the session ends');
+    assert.equal(calls.unloaded, 0, 'the model is not unloaded immediately after live dictation');
+    assert.deepEqual(calls.idleUnloads, [300000], 'the model stays warm for 5 minutes until the idle timer frees it');
     assert.ok(calls.local.every((call) => call.deliver === false && call.ecoMode === false && call.skipVerify === false), 'phrases keep the model warm, verify files, and skip default routing');
     assert.deepEqual(calls.updates.map((update) => update.kind), ['typed', 'typed']);
     assert.equal(live.has(id), false);
@@ -213,6 +221,73 @@ test('text that cannot be typed is delivered through the configured output actio
     assert.equal(result.typed, false);
     assert.equal(result.heldChars, 11);
     assert.equal(result.success, true, 'recognized text still counts as a successful session');
+});
+
+test('focus returning mid-session types waiting text without waiting for the session to end', async () => {
+    const { live, calls, state } = makeRig();
+    const id = live.begin({ engine: 'local', target });
+    state.focused = false;
+    say(live, id);
+    await settle();
+    assert.deepEqual(calls.typed, []);
+    assert.equal(calls.updates.at(-1).kind, 'held');
+    state.focused = true;
+    live.push(id, new Float32Array(BLOCK).fill(0.001), QUIET);
+    assert.deepEqual(calls.typed, ['Hello world'], 'held text is typed as soon as focus is back');
+    assert.equal(calls.updates.at(-1).kind, 'typed');
+    const result = await live.end(id);
+    assert.equal(result.typed, true);
+    assert.equal(result.heldChars, 0);
+    assert.equal(calls.fallback.length, 0);
+});
+
+test('stopping restores the locked field once and types the waiting text there', async () => {
+    const { live, calls, state } = makeRig({ focusTargetFixes: true });
+    const id = live.begin({ engine: 'local', target });
+    state.focused = false;
+    say(live, id);
+    await settle();
+    // Simulate the stop click briefly taking focus away from the field.
+    const result = await live.end(id);
+    assert.equal(calls.focusRestores, 1, 'the locked field is restored before finishing');
+    assert.deepEqual(calls.typed, ['Hello world'], 'waiting text lands in the captured field');
+    assert.deepEqual(calls.fallback, [], 'no separate autotype of a fragment is started');
+    assert.deepEqual(calls.clipboard, ['Hello world']);
+    assert.equal(result.typed, true);
+    assert.equal(result.heldChars, 0);
+});
+
+test('a partially typed session never injects the missing fragment into another field', async () => {
+    const { live, calls, state } = makeRig();
+    const id = live.begin({ engine: 'local', target });
+    say(live, id);
+    await settle();
+    state.focused = false;
+    say(live, id);
+    await settle();
+    assert.deepEqual(calls.typed, ['Hello world']);
+    const result = await live.end(id);
+    assert.deepEqual(calls.fallback, [], 'only the missing fragment would duplicate or misplace text');
+    assert.deepEqual(calls.clipboard, ['Hello world hello world'], 'the whole transcript stays on the clipboard');
+    assert.equal(result.success, true);
+    assert.equal(result.typed, false, 'widget reports COPIED rather than claiming it was typed');
+    assert.equal(result.heldChars, 12);
+});
+
+test('a partially typed session still copies full text when alwaysCopyToClipboard is off', async () => {
+    const { live, calls, state } = makeRig({ alwaysCopyToClipboard: false });
+    const id = live.begin({ engine: 'local', target });
+    say(live, id);
+    await settle();
+    state.focused = false;
+    say(live, id);
+    await settle();
+    const result = await live.end(id);
+    assert.deepEqual(calls.typed, ['Hello world']);
+    assert.deepEqual(calls.fallback, []);
+    assert.deepEqual(calls.clipboard, ['Hello world hello world'], 'held text is preserved on the clipboard even when alwaysCopyToClipboard is false');
+    assert.equal(result.typed, false);
+    assert.equal(result.heldChars, 12);
 });
 
 test('a failed phrase keeps its audio and one final pass recovers it', async () => {

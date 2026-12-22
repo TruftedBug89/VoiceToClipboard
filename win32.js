@@ -53,8 +53,9 @@ try {
   api = {
  getForegroundWindow: user32.func('void* GetForegroundWindow(void)'),
  getWindowRect: user32.func('bool GetWindowRect(void* hwnd, _Out_ RECT *rect)'),
- getCursorPos: user32.func('bool GetCursorPos(_Out_ POINT *pt)'),
- setForegroundWindow: user32.func('bool SetForegroundWindow(void* hwnd)'),
+  getCursorPos: user32.func('bool GetCursorPos(_Out_ POINT *pt)'),
+  clientToScreen: user32.func('bool ClientToScreen(void* hwnd, _Inout_ POINT *pt)'),
+  setForegroundWindow: user32.func('bool SetForegroundWindow(void* hwnd)'),
  isWindow: user32.func('bool IsWindow(void* hwnd)'),
   keybdEvent: user32.func('void keybd_event(uchar bVk, uchar bScan, uint dwFlags, void* dwExtraInfo)'),
   sendInput: user32.func('uint SendInput(uint cInputs, INPUT *pInputs, int cbSize)'),
@@ -178,7 +179,8 @@ function windowAddress(hwnd) {
 /**
  * Describes the control that has keyboard focus inside a window.
  * @param {object|null} hwnd Top-level window to inspect.
- * @returns {{focusHwnd: object|null, password: boolean}|null} Null when the window is gone.
+ * @returns {{focusHwnd: object|null, password: boolean, caret: object|null, className: string}|null} Null when the window is gone.
+ *   `caret` is the caret rectangle in screen pixels, or null when the control shows no caret.
  */
 function getFocusInfo(hwnd) {
   if (!api || !hwnd) return null;
@@ -188,14 +190,23 @@ function getFocusInfo(hwnd) {
   const info = { cbSize: koffi.sizeof('GUITHREADINFO') };
   if (!api.getGuiThreadInfo(threadId, info)) return null;
   const focusHwnd = info.hwndFocus || null;
-  if (!focusHwnd) return { focusHwnd: null, password: false };
+    if (!focusHwnd) return { focusHwnd: null, password: false, caret: null, className: '' };
   const name = Buffer.alloc(256);
   const length = api.getClassName(focusHwnd, name, 128);
   const className = length > 0 ? name.toString('utf16le', 0, length * 2) : '';
   // Classic Edit controls expose password masking in their style. Browsers and modern
   // toolkits draw their own fields, which cannot be classified from the outside.
-  const password = className === 'Edit' && (Number(api.getWindowStyle(focusHwnd, GWL_STYLE)) & ES_PASSWORD) !== 0;
-  return { focusHwnd, password };
+    const password = className === 'Edit' && (Number(api.getWindowStyle(focusHwnd, GWL_STYLE)) & ES_PASSWORD) !== 0;
+    const rc = info.rcCaret;
+    let caret = null;
+    if (info.hwndCaret && rc && rc.right > rc.left && rc.bottom > rc.top) {
+      // GUITHREADINFO.rcCaret is in client coordinates of hwndCaret; convert to screen pixels.
+      const pt = { x: rc.left, y: rc.top };
+      if (api.clientToScreen(info.hwndCaret, pt)) {
+        caret = { x: pt.x, y: pt.y, width: rc.right - rc.left, height: rc.bottom - rc.top };
+      }
+    }
+    return { focusHwnd, password, caret, className };
   } catch (err) {
   return null;
   }

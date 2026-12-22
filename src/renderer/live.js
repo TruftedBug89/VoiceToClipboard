@@ -262,7 +262,7 @@ window.VTC = window.VTC || {};
         return config.isDownloaded ? '' : 'MODEL NOT DOWNLOADED';
     }
 
-    async function startRecording() {
+    async function startRecording(options = {}) {
         if (session || starting || draining || micBtn?.classList.contains('transcribing')) return;
         starting = true;
         try {
@@ -270,13 +270,15 @@ window.VTC = window.VTC || {};
             if (config && window.VTC?.settings) window.VTC.settings.currentSttConfig = config;
             const problem = await preflight(config);
             if (problem) {
+                if (options.caretTarget === true) window.api?.caretMicStartFailed?.();
                 showBadge('err', statusLabel(problem));
                 scheduleHide(2500);
                 window.VTC?.settings?.openSettings();
                 return;
             }
-            await beginSession(config);
+            await beginSession(config, options);
         } catch (error) {
+            if (options.caretTarget === true) window.api?.caretMicStartFailed?.();
             if (session) {
                 releaseCapture(session);
                 session = null;
@@ -289,24 +291,32 @@ window.VTC = window.VTC || {};
         }
     }
 
-    async function beginSession(config) {
+    async function beginSession(config, options = {}) {
         window.VTC?.vad?.stopSettingsMicPreview?.();
         window.api?.widgetRaise();
         if (config.playFinishSound !== false) window.VTC?.audio?.playBeep(880, 0.08);
         window.VTC.audio.micDeviceId = config.micDeviceId || '';
-        const capture = await openCapture(await window.VTC.audio.getMicStream());
+        // Ask main to start (and begin loading the model) while the microphone and worklet warm up.
+        const beginPromise = Promise.resolve(window.api?.beginLiveDictation({
+            engine: config.sttEngine,
+            uiLanguage: window.VTC?.i18n?.uiLang || 'en',
+            caretTarget: options.caretTarget === true
+        })).catch(() => ({ ok: false, code: 'ERROR' }));
+        let capture;
+        try {
+            capture = await openCapture(await window.VTC.audio.getMicStream());
+        } catch (error) {
+            const orphan = await beginPromise;
+            if (orphan?.ok) window.api?.endLiveDictation?.(orphan.sessionId, true)?.catch?.(() => {});
+            throw error;
+        }
         session = capture;
         if (capture.ctx.state === 'suspended') {
             try { await capture.ctx.resume(); } catch (error) {}
         }
         // A device that is unplugged ends the stream by itself: keep what was captured so far.
         for (const track of capture.stream.getTracks()) track.addEventListener('ended', () => stopRecording());
-        let begun;
-        try {
-            begun = await window.api.beginLiveDictation({ engine: config.sttEngine, uiLanguage: window.VTC?.i18n?.uiLang || 'en' });
-        } catch (error) {
-            begun = { ok: false, code: 'ERROR' };
-        }
+        const begun = await beginPromise;
         if (session !== capture) {
             // Stopped or cancelled before main finished creating the session: discard the orphan.
             if (begun?.ok) window.api?.endLiveDictation?.(begun.sessionId, true)?.catch?.(() => {});
@@ -411,6 +421,14 @@ window.VTC = window.VTC || {};
             draining = false;
             showResult(payload.result);
         }
+    });
+
+    // The input mic icon asks the widget to run the session in the field it is attached to.
+    window.api?.on('caret-dictation', (payload) => {
+        const action = payload?.action;
+        if (action === 'start') startRecording({ caretTarget: true });
+        else if (action === 'stop') stopRecording();
+        else if (action === 'cancel') cancelRecording();
     });
 
     window.VTC.live = {

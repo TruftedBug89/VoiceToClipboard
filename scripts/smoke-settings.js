@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { MODEL_REGISTRY } = require('../stt/model-registry');
 const { GEMINI_MODELS } = require('../stt/config');
+const { CARET_MIC_DEFAULTS, resolveCaretMicSettings } = require('../src/main/caret-mic-settings');
 
 const root = path.join(__dirname, '..');
 const output = path.join(root, 'dist', 'settings-check');
@@ -19,7 +20,8 @@ const config = {
     uiLanguage: 'en', sttEngine: 'local', localTier: 'mini', recommendedTier: 'mini',
     geminiModel: GEMINI_MODELS[0], widgetStyle: 'crimson', systemRamGB: 8,
     modelCachePath: '%APPDATA%\\VoiceToClipboard\\models',
-    idleFadeEnabled: true, ecoMode: true, outputMode: 'clipboard', alwaysOnTop: true
+    idleFadeEnabled: true, ecoMode: true, outputMode: 'clipboard', alwaysOnTop: true,
+    caretMic: false, caretMicSettings: { ...CARET_MIC_DEFAULTS }, caretMicDefaults: { ...CARET_MIC_DEFAULTS }
 };
 
 async function check() {
@@ -45,11 +47,18 @@ async function check() {
         const image = await web.capturePage();
         fs.writeFileSync(path.join(output, name + '.png'), image.toPNG());
     }
+    const updateState = {
+        status: 'up-to-date', currentVersion: '5.3.0', packaged: true,
+        autoCheck: true, skippedVersion: '', checkedAt: null, release: null,
+        percent: 0, receivedBytes: 0, totalBytes: 0, readyToInstall: false, error: ''
+    };
     const replies = {
         'get-stt-config': config, 'get-model-catalog': Object.values(MODEL_REGISTRY),
         'get-hotkey': 'Ctrl+Alt+V', 'check-model-downloaded': { downloaded: false },
         'get-api-key-status': { hasKey: true, source: 'env', hasEnvironment: true },
-        'refresh-env-api-key': { changed: false }, 'get-gemini-cooldowns': {}, 'history-list': []
+        'refresh-env-api-key': { changed: false }, 'get-gemini-cooldowns': {}, 'history-list': [],
+        'get-update-state': updateState, 'check-for-updates': updateState,
+        'set-auto-check-updates': updateState
     };
     for (const channel of Object.keys(replies)) ipcMain.handle(channel, () => replies[channel]);
     ipcMain.handle('save-stt-config', (_, update) => {
@@ -61,6 +70,14 @@ async function check() {
         config.liveDictation = enabled;
         web.send('settings-changed', config);
         return { success: true };
+    });
+    ipcMain.handle('save-caret-mic-settings', (_, payload = {}) => {
+        config.caretMic = payload.enabled !== undefined ? payload.enabled !== false : config.caretMic;
+        config.caretMicSettings = resolveCaretMicSettings({
+            ...config.caretMicSettings, ...(payload.settings || {})
+        });
+        web.send('settings-changed', config);
+        return { success: true, enabled: config.caretMic, settings: config.caretMicSettings };
     });
     await window.loadFile(path.join(source, 'index.html'), { query: { settings: '1' } });
     await delay(450);
@@ -129,7 +146,7 @@ async function check() {
         assert.equal(await run("document.getElementById('model-picker').scrollWidth <= document.getElementById('model-picker').clientWidth + 1"), true);
         await capture(lang + '-picker');
         await click('#picker-close');
-        for (const panel of ['speech', 'record', 'output', 'history', 'look']) {
+        for (const panel of ['speech', 'record', 'output', 'caret', 'history', 'look', 'updates']) {
             await click('[aria-controls=panel-' + panel + ']');
             await delay(60);
             assert.equal(await run("document.querySelectorAll('main section:not([hidden])').length"), 1);
@@ -158,6 +175,34 @@ async function check() {
             'always-copy-clipboard-row': mode !== 'clipboard'
         })) assert.equal(await run("document.getElementById('" + id + "').checkVisibility()"), visible);
     }
+    await click('[aria-controls=panel-caret]');
+    assert.equal(await run("document.querySelector('#caret-enabled-checkbox').checked"), false);
+    assert.equal(await run("document.getElementById('caret-count-checkbox').disabled"), true);
+    assert.equal(await run("document.querySelector('#caret-preview').checkVisibility()"), true);
+    await click('#caret-enabled-checkbox');
+    await delay(300);
+    assert.equal(config.caretMic, true);
+    assert.equal(await run("document.getElementById('caret-count-checkbox').disabled"), false);
+    await click('[data-caret-preview=recording]');
+    assert.equal(await run("document.querySelector('#caret-preview').classList.contains('recording')"), true);
+    await click('[data-caret-preview=idle]');
+    await run("const a = document.getElementById('caret-autohide-slider'); a.value = '3000'; a.dispatchEvent(new Event('input'))");
+    await run("const r = document.getElementById('caret-fade-slider'); r.value = '300'; r.dispatchEvent(new Event('input'))");
+    await run("const p = document.getElementById('caret-palette-select'); p.value = 'ocean'; p.dispatchEvent(new Event('change'))");
+    await delay(300);
+    assert.equal(config.caretMicSettings.autoHideMs, 3000);
+    assert.equal(config.caretMicSettings.fadeMs, 300);
+    assert.equal(config.caretMicSettings.palette, 'ocean');
+    assert.equal(await run("document.getElementById('caret-autohide-value').textContent"), '3 s');
+    assert.equal(await run("document.getElementById('caret-fade-value').textContent"), '300 ms');
+    assert.equal(await run("document.getElementById('caret-preview').dataset.palette"), 'ocean');
+    await click('#caret-reset-btn');
+    await delay(300);
+    assert.equal(config.caretMic, false);
+    assert.equal(await run("document.getElementById('caret-count-checkbox').disabled"), true);
+    assert.equal(config.caretMicSettings.autoHideMs, CARET_MIC_DEFAULTS.autoHideMs);
+    assert.equal(config.caretMicSettings.fadeMs, CARET_MIC_DEFAULTS.fadeMs);
+    assert.equal(config.caretMicSettings.palette, CARET_MIC_DEFAULTS.palette);
     await click('[aria-controls=panel-look]');
     await click('#smooth-motion-checkbox');
     await delay(350);
@@ -172,6 +217,18 @@ async function check() {
         assert.equal(await run("document.querySelector('#widget-preview canvas').checkVisibility()"), true);
         await capture(theme);
     }
+    await click('[aria-controls=panel-updates]');
+    assert.equal(await run("document.querySelectorAll('#updates-section').length"), 1);
+    assert.equal(await run("document.getElementById('update-current-version').textContent"), 'v5.3.0');
+    assert.equal(await run("document.getElementById('update-check-btn').checkVisibility()"), true);
+    web.send('update-status', {
+        ...updateState,
+        status: 'available',
+        release: { version: '5.4.0', tagName: 'v5.4.0', notes: 'Test release', htmlUrl: 'https://github.com/TruftedBug89/VoiceToClipboard/releases/tag/v5.4.0', hasDigest: true, isNewer: true }
+    });
+    await delay(100);
+    assert.equal(await run("document.querySelector('[aria-controls=panel-updates]').classList.contains('has-update')"), true);
+    assert.equal(await run("document.querySelector('[aria-controls=panel-updates] .update-ping').checkVisibility()"), true);
 
     if (process.argv.includes('--frames')) await measureWidget();
     assert.equal(mediaRequests, 0);

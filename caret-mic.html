@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>VoiceToClipboard</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    width: 100%; height: 100%; margin: 0; background: transparent; overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; -webkit-user-select: none;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+  #pill {
+    --pill-scale: 1; --pill-opacity: 1; --speed: 1; --fade-ms: 190ms;
+    --accent: #e63946; --mic-light: #ff8291; --mic-deep: #b3122a;
+    --glow: rgba(230, 57, 70, 0.45); --glow-strong: rgba(230, 57, 70, 0.60);
+    --pulse: rgba(255, 84, 104, 0.85); --rec-bg: rgba(40, 10, 18, 0.95);
+    --rec-border: rgba(255, 107, 124, 0.28); --rec-glow: rgba(230, 57, 70, 0.22);
+    --count-text: #ffd9df; --cancel-text: #ffb3bd; --cancel-hover: rgba(255, 107, 124, 0.28);
+    position: relative; display: flex; align-items: center; justify-content: center;
+    height: 42px; width: 44px; padding: 0 6px; box-sizing: border-box;
+    border-radius: 21px; background: rgba(13, 15, 23, 0.94);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    opacity: 0; transform: translateY(10px) scale(calc(var(--pill-scale) * 0.55)); transform-origin: 50% 100%;
+    transition: opacity var(--fade-ms, 190ms) ease, transform var(--fade-ms, 190ms) cubic-bezier(0.4, 0, 1, 1),
+      width calc(160ms / var(--speed)) ease, background-color calc(200ms / var(--speed)) ease,
+      box-shadow calc(200ms / var(--speed)) ease;
+    will-change: transform, opacity, width;
+  }
+  #pill[data-palette="ocean"] {
+    --accent: #0ea5e9; --mic-light: #7dd3fc; --mic-deep: #0369a1;
+    --glow: rgba(14, 165, 233, 0.45); --glow-strong: rgba(14, 165, 233, 0.60);
+    --pulse: rgba(56, 189, 248, 0.85); --rec-bg: rgba(7, 22, 38, 0.95);
+    --rec-border: rgba(125, 211, 252, 0.28); --rec-glow: rgba(14, 165, 233, 0.22);
+    --count-text: #d7f1ff; --cancel-text: #a5ddff; --cancel-hover: rgba(56, 189, 248, 0.28);
+  }
+  #pill[data-palette="aurora"] {
+    --accent: #a855f7; --mic-light: #d8b4fe; --mic-deep: #6b21a8;
+    --glow: rgba(168, 85, 247, 0.45); --glow-strong: rgba(168, 85, 247, 0.60);
+    --pulse: rgba(192, 132, 252, 0.85); --rec-bg: rgba(28, 12, 44, 0.95);
+    --rec-border: rgba(216, 180, 254, 0.28); --rec-glow: rgba(168, 85, 247, 0.22);
+    --count-text: #eeddff; --cancel-text: #d3b4ff; --cancel-hover: rgba(192, 132, 252, 0.28);
+  }
+  #pill[data-palette="terminal"] {
+    --accent: #00ff66; --mic-light: #7dffb0; --mic-deep: #008a37;
+    --glow: rgba(0, 255, 102, 0.38); --glow-strong: rgba(0, 255, 102, 0.55);
+    --pulse: rgba(0, 255, 102, 0.80); --rec-bg: rgba(4, 22, 12, 0.95);
+    --rec-border: rgba(0, 255, 102, 0.30); --rec-glow: rgba(0, 255, 102, 0.20);
+    --count-text: #b8ffd2; --cancel-text: #7dffb0; --cancel-hover: rgba(0, 255, 102, 0.20);
+  }
+  #pill.show {
+    opacity: var(--pill-opacity);
+    transform: translateY(0) scale(var(--pill-scale));
+    transition: opacity calc(200ms / var(--speed)) ease,
+      transform calc(360ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      width calc(300ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color calc(220ms / var(--speed)) ease, box-shadow calc(220ms / var(--speed)) ease;
+  }
+  #pill.recording {
+    width: 120px; background: var(--rec-bg);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--rec-border),
+      0 0 22px var(--rec-glow), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  }
+  #pill.recording.no-count { width: 74px; }
+  #pill.recording.no-cancel { width: 90px; }
+  #pill.recording.no-count.no-cancel { width: 44px; }
+  #pill::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.28); opacity: 0; pointer-events: none;
+  }
+  #pill.burst:not(.no-ripple):not(.no-motion)::before {
+    animation: ripple calc(680ms / var(--speed)) cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+  }
+  @keyframes ripple {
+    0% { opacity: 0.55; transform: scale(0.82); }
+    100% { opacity: 0; transform: scale(1.32); }
+  }
+  #mic {
+    position: relative; display: grid; place-items: center;
+    width: 32px; height: 32px; flex: 0 0 32px; padding: 0; border: 0; border-radius: 50%;
+    background: linear-gradient(145deg, var(--mic-light) 0%, var(--accent) 48%, var(--mic-deep) 100%);
+    box-shadow: 0 3px 10px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.32),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+    transition: transform calc(180ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow calc(220ms / var(--speed)) ease, filter calc(180ms / var(--speed)) ease;
+  }
+  #mic::after {
+    content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  }
+  #pill:not(.no-breathing):not(.no-motion):not(.recording) #mic {
+    animation: idle-breathe calc(3.4s / var(--speed)) ease-in-out infinite;
+  }
+  #pill:not(.no-rec-pulse):not(.no-motion).recording #mic {
+    animation: rec-pulse calc(1.5s / var(--speed)) ease-in-out infinite;
+  }
+  #pill:not(.no-rec-pulse):not(.no-motion).recording #mic::after {
+    border: 1px solid var(--mic-light);
+    animation: rec-ring calc(1.5s / var(--speed)) ease-out infinite;
+  }
+  @keyframes idle-breathe {
+    0%, 100% {
+      box-shadow: 0 3px 10px var(--glow), 0 0 0 0 transparent,
+        inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+    }
+    50% {
+      box-shadow: 0 3px 14px var(--glow-strong), 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+    }
+  }
+  @keyframes rec-pulse {
+    0%, 100% {
+      box-shadow: 0 3px 12px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.30),
+        inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+    }
+    50% {
+      box-shadow: 0 3px 18px var(--pulse), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, 0.30), inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+    }
+  }
+  @keyframes rec-ring {
+    0% { transform: scale(1); opacity: 0.65; }
+    75% { transform: scale(1.55); opacity: 0; }
+    100% { transform: scale(1.55); opacity: 0; }
+  }
+  #mic svg {
+    grid-area: 1 / 1; width: 17px; height: 17px;
+    transition: opacity calc(160ms / var(--speed)) ease,
+      transform calc(260ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #mic .glyph-stop { opacity: 0; transform: scale(0.35) rotate(-45deg); }
+  #pill.recording #mic .glyph-mic { opacity: 0; transform: scale(0.35) rotate(45deg); }
+  #pill.recording #mic .glyph-stop { opacity: 1; transform: scale(1) rotate(0deg); }
+  #mic:hover { transform: scale(1.09); filter: brightness(1.08); }
+  #mic:active { transform: scale(0.9); transition-duration: 80ms; }
+  #mic.attached {
+    box-shadow: 0 0 0 2px rgba(18, 20, 30, 0.98), 0 0 0 3.5px var(--accent),
+      0 3px 12px rgba(0, 0, 0, 0.45);
+  }
+  #count {
+    width: 0; flex: 0 0 auto; overflow: hidden; margin: 0; padding: 0; white-space: nowrap;
+    text-align: center; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+    color: var(--count-text); opacity: 0; transform: translateX(-6px) scale(0.9);
+    transition: width calc(240ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity calc(180ms / var(--speed)) ease, transform calc(240ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #pill.recording #count {
+    width: 40px; margin-left: 6px; opacity: 1; transform: translateX(0) scale(1);
+  }
+  #pill.recording.no-count #count {
+    width: 0; margin-left: 0; opacity: 0; transform: translateX(-6px) scale(0.9);
+  }
+  #cancel {
+    display: flex; align-items: center; justify-content: center;
+    width: 0; height: 24px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%;
+    margin-left: 0; overflow: hidden; font-family: inherit; font-size: 12px; font-weight: 700;
+    line-height: 1; color: var(--cancel-text); background: rgba(255, 255, 255, 0.10);
+    cursor: pointer; opacity: 0; transform: scale(0.4); pointer-events: none;
+    transition: width calc(220ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity calc(180ms / var(--speed)) ease, transform calc(240ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color calc(180ms / var(--speed)) ease;
+  }
+  #pill.recording #cancel {
+    width: 24px; margin-left: 6px; opacity: 1; transform: scale(1); pointer-events: auto;
+  }
+  #pill.recording.no-cancel #cancel {
+    width: 0; margin-left: 0; opacity: 0; transform: scale(0.4); pointer-events: none;
+  }
+  #cancel:hover { background: var(--cancel-hover); transform: scale(1.12) rotate(90deg); }
+  #cancel:active { transform: scale(0.9); }
+  #pill:not(.no-motion) #count.pop { animation: count-pop calc(260ms / var(--speed)) cubic-bezier(0.34, 1.56, 0.64, 1); }
+  @keyframes count-pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.22); }
+    100% { transform: scale(1); }
+  }
+  button:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.6); outline-offset: 2px; }
+  #pill.no-motion, #pill.no-motion::before, #pill.no-motion * {
+    transition: none !important; animation: none !important;
+  }
+</style>
+</head>
+<body>
+<div id="pill" role="group" aria-label="Voice dictation" data-palette="crimson">
+  <button id="mic" type="button" aria-label="Start voice dictation" title="Click to dictate">
+    <svg class="glyph-mic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 15c1.66 0 3-1.34 3-3V6c0-1.66-1.34-3-3-3S9 4.34 9 6v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-2.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+    <svg class="glyph-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
+  </button>
+  <span id="count" aria-live="off"></span>
+  <button id="cancel" type="button" aria-label="Cancel voice dictation" title="Cancel dictation">&#10005;</button>
+</div>
+<script src="caret-mic-renderer.js"></script>
+</body>
+</html>
