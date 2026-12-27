@@ -13,6 +13,7 @@ const windows = require('./windows');
 const { createLiveTarget } = require('./live-target');
 const { ownWindowAt } = require('./foreground-window');
 const { createLiveDictation, MAX_BLOCK_BYTES } = require('./live-dictation');
+const { createRefiner, validateTwoPassSettings } = require('./refinement');
 const { logger } = require('../../logger');
 const { sanitizeErrorMessage } = require('../../stt/error-sanitizer');
 
@@ -41,9 +42,17 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
   };
 
+  const refiner = createRefiner({
+    sttService,
+    geminiTranscriber,
+    loadConfig,
+    getApiKeys
+  });
+
   const live = createLiveDictation({
     sttService,
     geminiTranscriber,
+    refineSession: refiner.refine,
     typeInto: target.type,
     isTargetFocused: target.isFocused,
     focusTarget: (locked) => !!locked && win32.isWindow(locked.hwnd) && win32.setForegroundWindow(locked.hwnd),
@@ -109,10 +118,11 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
       }
 
       const uiLanguage = typeof opts.uiLanguage === 'string' ? opts.uiLanguage : getUiLanguage();
-      const sessionId = live.begin({ engine, modelKey, uiLanguage, target: captured, hint: localHint(config, uiLanguage) });
+      const refinement = await refiner.resolve({ engine, modelKey }).catch(() => ({ active: false }));
+      const sessionId = live.begin({ engine, modelKey, uiLanguage, target: captured, hint: localHint(config, uiLanguage), refinement });
       hooks.onSessionStart?.(sessionId);
       const targetKind = captured ? (captured.password ? 'password' : 'field') : 'none';
-      logger.info(`[main] live START | engine: ${engine} | model: ${modelKey} | target: ${targetKind} | session: ${sessionId}`);
+      logger.info(`[main] live START | engine: ${engine} | model: ${modelKey} | target: ${targetKind} | twoPass: ${refinement.active ? (refinement.pass2Model || 'polish') : 'off'} | session: ${sessionId}`);
       return { ok: true, sessionId, target: targetKind };
     } finally {
       starting = false;
@@ -152,7 +162,27 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     return { success: true };
   });
 
-  return { abortAll: live.abortAll };
+  ipcMain.handle('set-two-pass-settings', async (event, payload = {}) => {
+    const allowed = [windows.mainWindow, windows.settingsWindow]
+      .some((window) => window && !window.isDestroyed() && window.webContents === event.sender);
+    if (!allowed) return { success: false };
+    const existing = loadConfig();
+    const next = validateTwoPassSettings(payload, existing);
+    const saved = saveConfig(next);
+    if (!saved) return { success: false };
+    await windows.broadcastSettingsChanged(sttService, updateTray);
+    const status = await refiner.getStatus().catch(() => ({ effectiveModelKey: null, installedKeys: [], hasGeminiKey: false }));
+    return { success: true, ...next, ...status };
+  });
+
+  ipcMain.handle('get-refine-status', async (event) => {
+    const allowed = [windows.mainWindow, windows.settingsWindow]
+      .some((window) => window && !window.isDestroyed() && window.webContents === event.sender);
+    if (!allowed) return null;
+    return refiner.getStatus();
+  });
+
+  return { abortAll: live.abortAll, getRefineStatus: refiner.getStatus };
 }
 
 module.exports = { startLiveDictation };

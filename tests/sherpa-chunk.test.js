@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { whisperChunkPlan, dedupeWhisperOverlap, WHISPER_CHUNK_SECONDS, WHISPER_OVERLAP_SECONDS } = require('../stt/sherpa-adapter');
+const { normalizeZipformerCaps, whisperChunkPlan, dedupeWhisperOverlap, WHISPER_CHUNK_SECONDS, WHISPER_OVERLAP_SECONDS } = require('../stt/sherpa-adapter');
 const { parseRegValue } = require('../src/main/env-refresh');
 
 test('whisperChunkPlan returns a single full range for short audio', () => {
@@ -71,4 +71,11 @@ test('parseRegValue extracts REG_SZ and REG_EXPAND_SZ values from reg query outp
 
     assert.equal(parseRegValue('    SOME_OTHER_KEY    REG_SZ    xyz\r\n', 'GEMINI_API_KEY'), null);
     assert.equal(parseRegValue('', 'GEMINI_API_KEY'), null);
+});
+
+test('normalizeZipformerCaps converts all-caps output to sentence case while leaving mixed case alone', () => {
+    assert.equal(normalizeZipformerCaps('HELLO WORLD I AM TESTING'), 'Hello world I am testing');
+    assert.equal(normalizeZipformerCaps("I'M SURE I'LL CHECK IT"), "I'm sure I'll check it");
+    assert.equal(normalizeZipformerCaps('Already Mixed Case.'), 'Already Mixed Case.');
+    assert.equal(normalizeZipformerCaps(''), '');
 });

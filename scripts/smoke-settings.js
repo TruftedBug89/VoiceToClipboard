@@ -58,7 +58,8 @@ async function check() {
         'get-api-key-status': { hasKey: true, source: 'env', hasEnvironment: true },
         'refresh-env-api-key': { changed: false }, 'get-gemini-cooldowns': {}, 'history-list': [],
         'get-update-state': updateState, 'check-for-updates': updateState,
-        'set-auto-check-updates': updateState
+        'set-auto-check-updates': updateState,
+        'get-refine-status': { effectiveModelKey: 'omni-multilingual', installedKeys: ['mini-multilingual', 'omni-multilingual'], hasGeminiKey: true }
     };
     for (const channel of Object.keys(replies)) ipcMain.handle(channel, () => replies[channel]);
     ipcMain.handle('save-stt-config', (_, update) => {
@@ -70,6 +71,16 @@ async function check() {
         config.liveDictation = enabled;
         web.send('settings-changed', config);
         return { success: true };
+    });
+    ipcMain.handle('set-two-pass-settings', (_, payload = {}) => {
+        Object.assign(config, {
+            twoPassEnabled: payload.twoPassEnabled === true,
+            refineModelKey: payload.refineModelKey || 'auto',
+            refineLanguage: payload.refineLanguage || 'auto',
+            refinePolishGemini: payload.refinePolishGemini === true
+        });
+        web.send('settings-changed', config);
+        return { success: true, effectiveModelKey: 'omni-multilingual', installedKeys: ['mini-multilingual', 'omni-multilingual'], hasGeminiKey: true };
     });
     ipcMain.handle('save-caret-mic-settings', (_, payload = {}) => {
         config.caretMic = payload.enabled !== undefined ? payload.enabled !== false : config.caretMic;
@@ -166,6 +177,14 @@ async function check() {
     await delay(200);
     assert.equal(config.liveDictation, false);
     assert.equal(await run("document.querySelector('#live-dictation-checkbox').checked"), false);
+    assert.equal(await run("document.querySelector('#two-pass-checkbox').checked"), false);
+    await click('#two-pass-checkbox');
+    await delay(200);
+    assert.equal(config.twoPassEnabled, true);
+    assert.equal(await run("document.querySelector('#two-pass-options').hidden"), false);
+    await click('#two-pass-checkbox');
+    await delay(200);
+    assert.equal(config.twoPassEnabled, false);
     for (const mode of ['autotype', 'toast', 'bubble', 'clipboard']) {
         await click('input[name=output-mode][value=' + mode + ']');
         await delay(330);

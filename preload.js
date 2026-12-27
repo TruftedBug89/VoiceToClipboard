@@ -77,6 +77,8 @@ contextBridge.exposeInMainWorld('api', {
   pushLiveAudio: (sessionId, pcm, level) => ipcRenderer.send('live-audio', sessionId, pcm, level),
   endLiveDictation: (sessionId, cancel) => ipcRenderer.invoke('live-end', sessionId, cancel),
   setLiveDictation: (enabled) => ipcRenderer.invoke('set-live-dictation', enabled),
+  setTwoPassSettings: (payload) => ipcRenderer.invoke('set-two-pass-settings', payload),
+  getRefineStatus: () => ipcRenderer.invoke('get-refine-status'),
   saveCaretMicSettings: (payload) => ipcRenderer.invoke('save-caret-mic-settings', payload),
   caretMicStartFailed: () => ipcRenderer.send('caret-mic-start-failed'),
   getUpdateState: () => ipcRenderer.invoke('get-update-state'),

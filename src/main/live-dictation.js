@@ -124,7 +124,7 @@ function createLiveDictation(deps) {
       sampleRate: SAMPLE_RATE,
       // Keep the model warm between phrases; eco mode unloads it when the session ends.
       ecoMode: false,
-      uiLanguage: session.uiLanguage,
+      uiLanguage: session.hint,
       deliver: false,
       skipVerify
     });
@@ -146,8 +146,13 @@ function createLiveDictation(deps) {
       return false;
     }
     session.text += piece;
-    const pending = session.held + piece;
     const draft = isFinalPhrase ? '' : session.draft;
+    // In two-pass mode, keep Pass 1 strictly in the caption pill so Pass 2 can deliver cleanly once on stop.
+    if (session.twoPass) {
+      notify(session, 'preview', { text: session.text, draft });
+      return true;
+    }
+    const pending = session.held + piece;
     if (canTypeInto(session) && deps.typeInto(session.target, pending)) {
       session.typed += pending;
       session.held = '';
@@ -163,9 +168,10 @@ function createLiveDictation(deps) {
   function flushHeldPeriod(session) {
     if (!session.pendingHeldDot) return;
     session.pendingHeldDot = false;
-    const soFar = session.typed + session.held;
+    const soFar = session.twoPass ? session.text : (session.typed + session.held);
     if (!soFar || /[.!?]["'’)]?\s*$/.test(soFar)) return;
     session.text += '.';
+    if (session.twoPass) return;
     const pending = session.held + '.';
     if (canTypeInto(session) && deps.typeInto(session.target, pending)) {
       session.typed += pending;
@@ -295,22 +301,30 @@ function createLiveDictation(deps) {
    * @param {string} [options.uiLanguage]
    * @param {object|null} options.target Captured typing target.
    * @param {string} [options.hint] Language hint for the offline model warm-up.
+   * @param {{active?: boolean, pass2Model?: string|null, polishGemini?: boolean}} [options.refinement]
    * @returns {number} Session id.
    */
-  function begin({ engine, modelKey, uiLanguage, target, hint }) {
+  function begin({ engine, modelKey, uiLanguage, target, hint, refinement }) {
     const config = deps.loadConfig();
     const chosenEngine = engine === 'gemini' ? 'gemini' : 'local';
     const chosenModel = modelKey || config.localModelKey;
     const tuning = TUNING[chosenEngine];
     const fastModel = chosenEngine === 'local' && tuning.rollIntervalMs > 0 && checkFastModel(chosenModel) === true;
+    const twoPass = !!refinement?.active && typeof deps.refineSession === 'function';
     const session = {
       id: ++nextId,
       engine: chosenEngine,
       modelKey: chosenModel,
       uiLanguage,
+      hint: hint || uiLanguage,
       target: target || null,
       tuning,
       fastModel,
+      twoPass,
+      pass2Model: refinement?.pass2Model || null,
+      polishGemini: refinement?.polishGemini === true,
+      refined: false,
+      polished: false,
       holdTrailingPeriod: true,
       startedAt: Date.now(),
       keepClipboard: config.alwaysCopyToClipboard !== false || config.outputMode === 'clipboard',
@@ -405,6 +419,34 @@ function createLiveDictation(deps) {
   async function finish(session) {
     if (session.cancelled) return { success: false, code: 'CANCELLED' };
     flushHeldPeriod(session);
+    if (session.twoPass && typeof deps.refineSession === 'function' && session.segmenter.totalSamples >= MIN_CHUNK_SAMPLES) {
+      notify(session, 'refining', { text: session.text, draft: '' });
+      try {
+        const refined = await deps.refineSession({
+          samples: session.segmenter.audio(),
+          sampleRate: SAMPLE_RATE,
+          pass1Text: session.text,
+          primaryEngine: session.engine,
+          primaryModelKey: session.modelKey,
+          uiLanguage: session.uiLanguage,
+          pass2Model: session.pass2Model,
+          polishGemini: session.polishGemini
+        });
+        const nextText = String(refined?.text || '').trim();
+        if (nextText) {
+          session.text = nextText;
+          session.refined = !!refined.pass2Model || refined.polished === true;
+          session.polished = refined.polished === true;
+          if (refined.pass2Model) session.model = refined.pass2Model;
+        }
+      } catch {
+        // Keep Pass 1 text when refinement fails.
+      }
+      if (session.cancelled) return { success: false, code: 'CANCELLED' };
+      if (session.text) session.held = session.text;
+    } else if (session.twoPass && session.text) {
+      session.held = session.text;
+    }
     // Copy the full transcript first so no delivery fallback can leave a fragment on the clipboard.
     let copied = false;
     if (session.text && session.keepClipboard) {
@@ -480,6 +522,8 @@ function createLiveDictation(deps) {
       phrases: session.phrases,
       rollCalls: session.rollCalls,
       firstPreviewMs: session.firstPreviewMs,
+      refined: session.refined,
+      polished: session.polished,
       capped: session.segmenter.capped,
       degraded: session.degraded ? session.degraded.code : null
     };

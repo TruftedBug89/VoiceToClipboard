@@ -41,9 +41,10 @@ flowchart LR
 | [`src/main/delivery.js`](../src/main/delivery.js) | Output router: clipboard copy, Space-to-paste bubble, toast notification, and autotype/paste injection with Enter simulation. |
 | [`src/main/hygiene.js`](../src/main/hygiene.js) | Startup cleanup for stale model caches, orphaned archives, Electron caches >200MB, and logs >5MB / 7 days. |
 | [`src/main/ipc.js`](../src/main/ipc.js) | Typed IPC handler registration connecting renderer calls to backend services. |
-| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling 180 ms previews with LocalAgreement-3 (`holdTail=2`, `rollThrottle=1.5`) for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, and final-pass recovery. |
+| [`src/main/live-dictation.js`](../src/main/live-dictation.js) | Live dictation session manager: rolling 320 ms previews with LocalAgreement-3 (`holdTail=2`, `rollThrottle=2.0`) for fast local models, 1500 ms context pauses with mid-session period deferral, focus-gated typing, held-text buffering, optional two-pass refinement on stop, and final-pass recovery. |
+| [`src/main/refinement.js`](../src/main/refinement.js) | Hybrid two-pass refinement: Pass 2 audio re-decode with a stronger installed offline model (or Gemini) plus optional text-only Gemini Flash-Lite polish pass with strict length guards and Pass 1 fallback. |
 | [`stt/live-tuning.js`](../stt/live-tuning.js) | Shared live dictation constants (`TUNING`, `LIVE_IDLE_UNLOAD_MS`, `MAX_BLOCK_BYTES`, `GEMINI_MAX_INCREMENTAL`) and `joinPhrase`. |
-| [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`) with widget-only validation and re-entrancy guard. |
+| [`src/main/live-ipc.js`](../src/main/live-ipc.js) | Live dictation & refinement IPC handlers (`live-begin`, `live-audio`, `live-end`, `set-live-dictation`, `set-two-pass-settings`, `get-refine-status`) with widget-only validation and re-entrancy guard. |
 | [`src/main/live-target.js`](../src/main/live-target.js) | Focus-locked typing target captured at session start, with password-field blocking and caret rect lookup via Win32 `GUITHREADINFO`. |
 | [`src/main/foreground-window.js`](../src/main/foreground-window.js) | Real Win32 foreground-window ownership check (`ownWindowAt`) comparing native HWND addresses across all BrowserWindows. |
 | [`src/main/caret-mic.js`](../src/main/caret-mic.js) | Experimental non-focus-stealing input mic pill controller (opt-in, default off): follows focused fields, fades smoothly on blur, and drives live dictation via widget hooks. |
@@ -72,6 +73,7 @@ flowchart LR
 | [`src/renderer/live-worklet.js`](../src/renderer/live-worklet.js) | Off-main-thread `AudioWorkletProcessor` batching ~27 ms capture chunks with tail flush on stop. |
 | [`src/renderer/live-downsampler.js`](../src/renderer/live-downsampler.js) | Pure streaming Float32 downsampler from mic sample rate to 16 kHz with carry state and averaging low-pass. |
 | [`src/renderer/live-setting.js`](../src/renderer/live-setting.js) | Settings toggle for live dictation backed by `set-live-dictation` and synced with the tray menu. |
+| [`src/renderer/two-pass-setting.js`](../src/renderer/two-pass-setting.js) | Settings controls for opt-in hybrid two-pass refinement backed by `set-two-pass-settings` and `get-refine-status`. |
 | [`src/renderer/caret-mic-settings.js`](../src/renderer/caret-mic-settings.js) | Experimental Input pill Settings tab controller with live preview, auto-save via `save-caret-mic-settings`, and reset. |
 | [`src/renderer/updater-ui.js`](../src/renderer/updater-ui.js) | Dedicated Updates Settings tab with animated ping highlight dot when a release is available (check, download progress, verify, install & restart, restore previous, skip version). |
 | [`src/renderer/silence-watchdog.js`](../src/renderer/silence-watchdog.js) | Shared speech-arming and silence auto-stop state machine used by both classic and live recording. |
@@ -114,6 +116,8 @@ flowchart LR
 | `live-audio` | Send | `(sessionId, ArrayBuffer, level)` | Widget only. Streams bounded 16 kHz Float32 PCM blocks with smoothed volume level into the active live session. |
 | `live-end` | Invoke | `(sessionId, cancel?)` | Widget only. Flushes remaining audio, runs final recovery pass if needed, delivers held text, saves history/recording, returns session summary. |
 | `set-live-dictation` | Invoke | `enabled: boolean` | Widget or Settings. Persists `liveDictation` (default `true`) and broadcasts updated settings plus tray state. |
+| `set-two-pass-settings` | Invoke | `{ twoPassEnabled?, refineModelKey?, refinePolishGemini?, refineLanguage? }` | Widget or Settings. Validates and saves hybrid two-pass refinement settings, broadcasts updates, returns settings plus effective refine status. |
+| `get-refine-status` | Invoke | none | Widget or Settings. Returns `{ effectiveModelKey, installedKeys, hasGeminiKey }` (boolean only, never key material). |
 | `get-hotkey` | Invoke | none | Returns formatted hotkey string. |
 | `start-recording-hotkey` | Invoke | none | Begins global key/mouse recording; resolves with new hotkey. |
 | `history-list` | Invoke | `query?: string` | Returns filtered history items array. |
@@ -144,7 +148,7 @@ flowchart LR
 | `download-progress` | `{ modelKey, percent, … }` | Live model download progress. |
 | `gemini-fallback` | `{ model, keyIndex }` | Gemini failover: the active model/key index after a fallback. |
 | `widget-hover` | `{ inside, near, x, y }` | Cursor position relative to the widget window (click-through poll). |
-| `live-update` | `{ sessionId, kind, ... }` | Live dictation progress (`preview`, `typed`, `held`, `degraded`, `ended`) including committed `text` and tentative `draft`. |
+| `live-update` | `{ sessionId, kind, ... }` | Live dictation progress (`preview`, `typed`, `held`, `refining`, `degraded`, `ended`) including committed `text` and tentative `draft`. |
 | `caret-dictation` | `{ action }` | Asks the widget to `start`, `stop`, or `cancel` a live dictation session triggered by the input mic pill. |
 | `caret-mic-state` | `{ mode, chars }` | Sent to the input pill window (`hidden`, `idle`, `recording`) with the live character count. |
 | `caret-mic-style` | `{ ...options, palette, labels }` | Sent to the input pill window with resolved palette, layout/motion options, and localized aria/tooltip labels. |

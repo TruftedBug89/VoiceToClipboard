@@ -81,6 +81,21 @@ function scheduleGc() {
  });
 }
 
+/**
+ * LibriSpeech Zipformer emits 100% uppercase tokens with no punctuation.
+ * When output contains letters and zero lowercase characters, convert it to
+ * readable sentence case while preserving standalone English pronoun "I".
+ * @param {string} text
+ * @returns {string}
+ */
+function normalizeZipformerCaps(text) {
+ const raw = String(text || '');
+ if (!raw || !/[A-Z]/.test(raw) || /[a-z]/.test(raw)) return raw;
+ const lower = raw.toLowerCase();
+ const withI = lower.replace(/\bi(?=(?:'(?:m|ll|d|ve|re))?\b)/g, 'I');
+ return withI.replace(/^(\s*)([a-z])/, (_, lead, ch) => lead + ch.toUpperCase());
+}
+
 class SherpaAdapter {
  constructor(cache) {
  this.cache = cache;
@@ -129,7 +144,8 @@ class SherpaAdapter {
  try {
  stream.acceptWaveform({ sampleRate, samples: chunkSamples });
  const result = await loaded.recognizer.decodeAsync(stream);
- return (result?.text || loaded.recognizer.getResult(stream)?.text || '').trim();
+ const text = (result?.text || loaded.recognizer.getResult(stream)?.text || '').trim();
+ return modelKey === 'tiny-multilingual' ? normalizeZipformerCaps(text) : text;
  } finally {
  freeNativeMemory(stream);
  }
@@ -164,6 +180,7 @@ class SherpaAdapter {
 
 module.exports = {
  SherpaAdapter,
+ normalizeZipformerCaps,
  whisperChunkPlan,
  dedupeWhisperOverlap,
  WHISPER_CHUNK_SECONDS,

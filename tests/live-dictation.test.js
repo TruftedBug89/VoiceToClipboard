@@ -24,7 +24,8 @@ function makeRig(overrides = {}) {
                     samples: request.pcm.length,
                     deliver: request.deliver,
                     ecoMode: request.ecoMode,
-                    skipVerify: request.skipVerify
+                    skipVerify: request.skipVerify,
+                    uiLanguage: request.uiLanguage
                 });
                 return overrides.local ? overrides.local(calls.local.length, request) : { success: true, text: 'Hello world' };
             }
@@ -423,4 +424,13 @@ test('concurrent end() calls share one finalization and never double-save or dou
     assert.equal(calls.history.length, 1);
     assert.equal(calls.clipboard.length, 1);
     assert.equal(calls.fallback.length, 0);
+});
+
+test('local live dictation forwards the spoken language hint instead of uiLanguage', async () => {
+    const { live, calls } = makeRig();
+    const id = live.begin({ engine: 'local', modelKey: 'omni-multilingual', uiLanguage: 'en', hint: 'es', target });
+    say(live, id);
+    await live.end(id);
+    assert.ok(calls.local.length >= 1);
+    assert.ok(calls.local.every((call) => call.uiLanguage === 'es'));
 });

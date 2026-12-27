@@ -372,3 +372,20 @@ test('SttService handles idle unload timer and lazy loading', async () => {
 
     fs.rmSync(modelsDir, { recursive: true, force: true });
 });
+
+test('hashFileOffThread matches hashFile and supports cancellation', async () => {
+    const { hashFile, hashFileOffThread } = require('../stt/model-cache');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vtc-hash-worker-'));
+    const file = path.join(dir, 'sample.bin');
+    fs.writeFileSync(file, Buffer.alloc(128 * 1024, 0x61));
+    try {
+        const expected = await hashFile(file);
+        const actual = await hashFileOffThread(file);
+        assert.equal(actual, expected);
+        const controller = new AbortController();
+        controller.abort();
+        await assert.rejects(() => hashFileOffThread(file, controller.signal), /cancelled/i);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

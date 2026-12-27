@@ -320,6 +320,44 @@
 </div>
 <div class="setting-subnote" data-i18n="live.note">Writes each phrase into the text field you are using while you speak. If the field loses focus, the text waits and is delivered when you stop. Turn off to transcribe only after you finish.</div>
 </div>
+<div class="input-group">
+<div class="switch-row">
+<label class="switch-label" data-i18n="twoPass.label" for="two-pass-checkbox">Two-pass refinement</label>
+<label class="toggle-switch">
+<input id="two-pass-checkbox" type="checkbox"/>
+<span class="slider"></span>
+</label>
+</div>
+<div class="setting-subnote" data-i18n="twoPass.note">Shows live captions while speaking, then refines the full recording with a stronger model once you stop before typing. Falls back to Pass 1 if refinement fails.</div>
+<div id="two-pass-options" hidden>
+<div class="flex-row gap-8 mt-6">
+<label class="paste-style-label" data-i18n="twoPass.model.label" for="refine-model-select">Refinement model</label>
+<select id="refine-model-select" class="select-styled flex-1">
+<option value="auto" data-i18n="twoPass.model.auto">Auto (best installed)</option>
+</select>
+</div>
+<div class="flex-row gap-8 mt-6">
+<label class="paste-style-label" data-i18n="twoPass.language.label" for="refine-language-select">Refinement language</label>
+<select id="refine-language-select" class="select-styled flex-1">
+<option value="auto" data-i18n="picker.interface">Match interface</option>
+<option value="en" data-i18n="lang.en">English</option>
+<option value="es" data-i18n="lang.es">Español</option>
+<option value="zh" data-i18n="lang.zh">中文</option>
+<option value="de" data-i18n="lang.de">Deutsch</option>
+<option value="fr" data-i18n="lang.fr">Français</option>
+</select>
+</div>
+<div class="switch-row mt-8">
+<label class="switch-label" data-i18n="twoPass.polish.label" for="refine-polish-checkbox">Polish text with Gemini</label>
+<label class="toggle-switch">
+<input id="refine-polish-checkbox" type="checkbox"/>
+<span class="slider"></span>
+</label>
+</div>
+<div class="setting-subnote" data-i18n="twoPass.polish.note">Uses Gemini Flash-Lite to fix punctuation, casing, and obvious speech errors when an API key is configured.</div>
+<div id="two-pass-status" class="setting-subnote" role="status"></div>
+</div>
+</div>
 </div>
 <div class="settings-section">
 <h2 class="settings-section-title" data-i18n="settings.spacePaste">When Finished: Output Action</h2>
@@ -700,6 +738,7 @@
 <script src="src/renderer/recording.js"></script>
 <script src="src/renderer/live.js"></script>
 <script src="src/renderer/live-setting.js"></script>
+<script src="src/renderer/two-pass-setting.js"></script>
 <script src="src/renderer/caret-mic-settings.js"></script>
 <script src="src/renderer/updater-ui.js"></script>
 <script src="renderer.js"></script>

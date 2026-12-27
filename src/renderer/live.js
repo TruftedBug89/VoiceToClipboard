@@ -417,6 +417,8 @@ window.VTC = window.VTC || {};
         } else if (payload.kind === 'held') {
             if (payload.text || payload.draft) showCaption('busy', payload.text || '', payload.draft || '');
             else showBadge('busy', waitingLabel());
+        } else if (payload.kind === 'refining') {
+            showBadge('busy', label('status.REFINING', 'REFINING…'));
         } else if (payload.kind === 'degraded') {
             showBadge('err', label('status.LIVE_PAUSED', 'WILL WRITE AT THE END'));
         } else if (payload.kind === 'ended') {

@@ -19,7 +19,7 @@ const LIVE_IDLE_UNLOAD_MS = 300000;
 const TUNING = {
   local: {
     pauseMs: 1500, minSpeechMs: 160, giveUpMs: 4000, maxSegmentMs: 12000,
-    rollIntervalMs: 180, minRollMs: 220, agreeN: 3, holdTail: 2, rollThrottle: 1.5
+    rollIntervalMs: 320, minRollMs: 260, agreeN: 3, holdTail: 2, rollThrottle: 2.0
   },
   gemini: {
     pauseMs: 1500, minSpeechMs: 900, giveUpMs: 6000, maxSegmentMs: 20000,

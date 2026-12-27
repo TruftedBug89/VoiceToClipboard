@@ -3,6 +3,9 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const https = require('https');
+const { spawn } = require('child_process');
+const os = require('os');
+const { Worker } = require('worker_threads');
 const { getModel, MODEL_REGISTRY } = require('./model-registry');
 
 const MANIFEST_NAME = 'installation.json';
@@ -43,12 +46,75 @@ function findModelRoot(directory, expectedFiles) {
  return null;
 }
 
-function setLowPriority(enable) {
+function setChildLowPriority(pid) {
+ if (!pid) return;
  try {
- const os = require('os');
- const target = enable ? (os.constants?.priority?.PRIORITY_BELOW_NORMAL || 10) : (os.constants?.priority?.PRIORITY_NORMAL || 0);
- os.setPriority(target);
+ const target = os.constants?.priority?.PRIORITY_BELOW_NORMAL || 10;
+ os.setPriority(pid, target);
  } catch (e) { /* ignore on unsupported platforms */ }
+}
+
+const HASH_WORKER_CODE = `
+const { parentPort, workerData } = require('worker_threads');
+const fs = require('fs');
+const crypto = require('crypto');
+const hash = crypto.createHash('sha256');
+const input = fs.createReadStream(workerData.filePath, { highWaterMark: 1024 * 1024 });
+input.on('data', chunk => hash.update(chunk));
+input.on('end', () => parentPort.postMessage({ digest: hash.digest('hex') }));
+input.on('error', err => parentPort.postMessage({ error: err && err.message || String(err) }));
+`;
+
+function resolveWindowsBsdtar() {
+ if (process.platform !== 'win32') return null;
+ const candidate = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+ try {
+ return fs.existsSync(candidate) ? candidate : null;
+ } catch {
+ return null;
+ }
+}
+
+function extractWithBsdtar(tarExe, archivePath, destination, archiveType, expectedFiles, abortSignal) {
+ return new Promise((resolve, reject) => {
+ if (abortSignal?.aborted) return reject(new Error('Download cancelled.'));
+ const isBz2 = archiveType === 'tar.bz2' || /\.tar\.bz2$/i.test(archivePath);
+ const args = [isBz2 ? '-xjf' : '-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions'];
+ if (Array.isArray(expectedFiles) && expectedFiles.length > 0) {
+ for (const file of expectedFiles) {
+ const safe = String(file || '').replace(/\\/g, '/').replace(/^\.\//, '');
+ if (!safe || safe.includes('..') || path.isAbsolute(safe)) continue;
+ args.push('--include', `*/${safe}`);
+ }
+ }
+ let settled = false;
+ let stderr = '';
+ const child = spawn(tarExe, args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+ setChildLowPriority(child.pid);
+ const cleanup = () => {
+ if (abortSignal) {
+ try { abortSignal.removeEventListener('abort', onAbort); } catch (e) {}
+ }
+ };
+ const finish = (err) => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ if (err) reject(err);
+ else resolve();
+ };
+ const onAbort = () => {
+ try { child.kill(); } catch (e) {}
+ finish(new Error('Download cancelled.'));
+ };
+ if (abortSignal) abortSignal.addEventListener('abort', onAbort, { once: true });
+ child.stderr?.on('data', chunk => { if (stderr.length < 1024) stderr += String(chunk); });
+ child.on('error', finish);
+ child.on('close', code => {
+ if (code === 0) finish();
+ else finish(new Error(`bsdtar exited with code ${code}: ${stderr.trim()}`));
+ });
+ });
 }
 
 function downloadFile(url, destination, onProgress, redirectCount = 0, abortSignal = null, inFlightHasher = null) {
@@ -222,8 +288,21 @@ function headRemoteSize(url, redirectCount = 0, abortSignal = null) {
 
 async function extractArchive(archivePath, destination, archiveType = 'tar', expectedFiles = null, abortSignal = null) {
  if (abortSignal?.aborted) throw new Error('Download cancelled.');
- setLowPriority(true);
+ // Prefer native Windows bsdtar (C libarchive + bz2lib) in a BELOW_NORMAL
+ // child process: ~10–30x faster than pure-JS unbzip2-stream with zero main
+ // event-loop stalls and no priority downgrade of the Electron process.
+ if (archiveType === 'tar' || archiveType === 'tar.bz2' || /\.tar\.bz2$/i.test(archivePath)) {
+ const tarExe = resolveWindowsBsdtar();
+ if (tarExe) {
  try {
+ await extractWithBsdtar(tarExe, archivePath, destination, archiveType, expectedFiles, abortSignal);
+ if (!expectedFiles || !expectedFiles.length || findModelRoot(destination, expectedFiles)) return;
+ } catch (error) {
+ if (abortSignal?.aborted || error?.message === 'Download cancelled.') throw error;
+ // Fall back to the JS stream extractor below for non-standard/flat archives.
+ }
+ }
+ }
  // Only extract what the model actually loads. Whisper-style archives bundle
  // fp32 copies of every weight (~1 GB of files we never use); skipping them
  // makes extraction ~3× faster and keeps the installed size honest.
@@ -290,7 +369,7 @@ async function extractArchive(archivePath, destination, archiveType = 'tar', exp
  await new Promise((resolve, reject) => {
  if (abortSignal?.aborted) return reject(new Error('Download cancelled.'));
  let settled = false;
- const source = fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 });
+ const source = fs.createReadStream(archivePath, { highWaterMark: 512 * 1024 });
  const decompressor = bz2();
  const unpack = new tar.Unpack({ cwd: destination, strict: true, filter });
  const destroyAll = () => {
@@ -327,18 +406,55 @@ async function extractArchive(archivePath, destination, archiveType = 'tar', exp
  }
  if (abortSignal?.aborted) throw new Error('Download cancelled.');
  await tar.x({ file: archivePath, cwd: destination, strict: true, filter });
- } finally {
- setLowPriority(false);
- }
 }
 
 async function hashFile(filePath) {
  return new Promise((resolve, reject) => {
  const hash = crypto.createHash('sha256');
- const input = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
+ const input = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 });
  input.on('error', reject);
  input.on('data', chunk => hash.update(chunk));
  input.on('end', () => resolve(hash.digest('hex')));
+ });
+}
+
+async function hashFileOffThread(filePath, abortSignal = null) {
+ if (abortSignal?.aborted) throw new Error('Download cancelled.');
+ return new Promise((resolve, reject) => {
+ let settled = false;
+ let worker;
+ try {
+ worker = new Worker(HASH_WORKER_CODE, { eval: true, workerData: { filePath } });
+ } catch {
+ // Fallback if worker threads are restricted in the current environment.
+ hashFile(filePath).then(resolve, reject);
+ return;
+ }
+ const cleanup = () => {
+ if (abortSignal) {
+ try { abortSignal.removeEventListener('abort', onAbort); } catch (e) {}
+ }
+ };
+ const finish = (err, digest) => {
+ if (settled) return;
+ settled = true;
+ cleanup();
+ if (err) reject(err);
+ else resolve(digest);
+ };
+ const onAbort = () => {
+ worker.terminate().catch(() => {});
+ finish(new Error('Download cancelled.'));
+ };
+ if (abortSignal) abortSignal.addEventListener('abort', onAbort, { once: true });
+ worker.once('message', msg => {
+ if (msg && msg.digest) finish(null, msg.digest);
+ else finish(new Error(msg?.error || 'Hashing failed.'));
+ });
+ worker.once('error', err => finish(err));
+ worker.once('exit', code => {
+ if (!settled && code !== 0) finish(new Error(`Hash worker exited with code ${code}.`));
+ });
  });
 }
 
@@ -557,26 +673,24 @@ class ModelCache {
  if (!installedRoot) throw new Error('Downloaded model is missing required files.');
 
  if (installedRoot === extractedDir) {
+ try {
+ await fsp.rename(extractedDir, stagedDir);
+ } catch {
  await fsp.cp(extractedDir, stagedDir, { recursive: true, errorOnExist: true });
  await fsp.rm(extractedDir, { recursive: true, force: true });
+ }
  } else {
  await fsp.rename(installedRoot, stagedDir);
  }
  checkAbort();
  const fileHashes = {};
  const fileStats = {};
- setLowPriority(true);
- try {
  for (const file of model.expectedFiles) {
  const filePath = path.join(stagedDir, file);
- fileHashes[file] = await hashFile(filePath);
+ fileHashes[file] = await hashFileOffThread(filePath, abortSignal);
  const stat = await fsp.stat(filePath);
  fileStats[file] = { size: stat.size, mtimeMs: stat.mtimeMs };
  checkAbort();
- await new Promise(r => setImmediate(r));
- }
- } finally {
- setLowPriority(false);
  }
  await fsp.writeFile(path.join(stagedDir, MANIFEST_NAME), JSON.stringify({
  modelKey: model.key,
@@ -675,6 +789,7 @@ module.exports = {
  extractArchive,
  findModelRoot,
  hashFile,
+ hashFileOffThread,
  downloadFile,
  verifyArchiveIntegrity,
  verifyMirrorFile

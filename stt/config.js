@@ -133,6 +133,11 @@ function migrateConfig(input = {}) {
     alwaysCopyToClipboard: config.alwaysCopyToClipboard !== false,
     // Live dictation (typing each phrase while you speak) is on unless turned off.
     liveDictation: config.liveDictation !== false,
+    // Hybrid two-pass refinement: opt-in so existing instant live typing stays unchanged.
+    twoPassEnabled: config.twoPassEnabled === true,
+    refineModelKey: typeof config.refineModelKey === 'string' && config.refineModelKey ? config.refineModelKey : 'auto',
+    refinePolishGemini: config.refinePolishGemini === true,
+    refineLanguage: ['auto', 'en', 'es', 'zh', 'de', 'fr'].includes(config.refineLanguage) ? config.refineLanguage : 'auto',
     // Experiment: small mic icon next to the focused text field. Opt-in until promoted out of experiment.
     caretMic: config.caretMic === true,
     // Passive GitHub release check on startup (never downloads or installs without user action).
