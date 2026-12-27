@@ -434,3 +434,59 @@ test('local live dictation forwards the spoken language hint instead of uiLangua
     assert.ok(calls.local.length >= 1);
     assert.ok(calls.local.every((call) => call.uiLanguage === 'es'));
 });
+
+test('getRollPolicy assigns commit to fast models (incl. Zipformer) and adaptive draft to bigger models', () => {
+    const { getRollPolicy } = require('../stt/live-tuning');
+    const { getModel } = require('../stt/model-registry');
+    assert.equal(getModel('tiny-multilingual').fast, true);
+    assert.equal(getRollPolicy(getModel('tiny-multilingual')).mode, 'commit');
+    assert.equal(getRollPolicy(getModel('mini-multilingual')).mode, 'commit');
+    const small = getRollPolicy(getModel('omni-multilingual'));
+    assert.equal(small.mode, 'draft');
+    assert.equal(small.rollIntervalMs, 900);
+    const turbo = getRollPolicy(getModel('big-multilingual'));
+    assert.equal(turbo.mode, 'draft');
+    assert.equal(turbo.rollIntervalMs, 1400);
+    assert.equal(turbo.rollThrottle, 3.0);
+});
+
+test('larger models emit caption-only draft previews without typing mid-phrase', async () => {
+    const typed = [];
+    const updates = [];
+    let callCount = 0;
+    const live = createLiveDictation({
+        sttService: {
+            prepareRecording: async () => {},
+            scheduleIdleUnload: () => {},
+            transcribe: async () => {
+                callCount++;
+                return { success: true, text: callCount === 1 ? 'Draft preview one' : 'Final clean sentence.' };
+            }
+        },
+        geminiTranscriber: async () => ({ success: false }),
+        typeInto: (_t, text) => { typed.push(text); return true; },
+        isTargetFocused: () => true,
+        deliverFallback: () => ({}),
+        copyToClipboard: () => {},
+        loadConfig: () => ({ silenceThreshold: 12, alwaysCopyToClipboard: true, outputMode: 'clipboard', ecoMode: true, localModelKey: 'omni-multilingual' }),
+        onUpdate: (p) => updates.push(p),
+        getRollPolicy: () => ({ mode: 'draft', rollIntervalMs: 100, minRollMs: 100, rollThrottle: 1.0 })
+    });
+    const id = live.begin({ engine: 'local', modelKey: 'omni-multilingual', uiLanguage: 'en', hint: 'en', target });
+    // Push ~1 s of speech (enough for a draft preview, no pause yet).
+    for (let i = 0; i < 12; i++) {
+        live.push(id, new Float32Array(BLOCK).fill(0.3), SPEECH);
+        await new Promise((r) => setImmediate(r));
+    }
+    await settle();
+    assert.deepEqual(typed, [], 'draft preview must not type mid-phrase');
+    assert.ok(updates.some((u) => u.kind === 'preview' && u.draft === 'Draft preview one'));
+
+    // Now close the phrase and confirm final text is typed cleanly once.
+    for (let i = 0; i < 18; i++) live.push(id, new Float32Array(BLOCK).fill(0.001), QUIET);
+    const result = await live.end(id);
+    assert.equal(result.success, true);
+    assert.ok(result.rollCalls >= 1);
+    assert.equal(result.text, 'Final clean sentence.');
+    assert.equal(typed.join(''), 'Final clean sentence.');
+});

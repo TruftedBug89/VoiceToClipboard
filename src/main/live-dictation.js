@@ -20,14 +20,15 @@ const {
   SAMPLE_RATE,
   LIVE_IDLE_UNLOAD_MS,
   TUNING,
+  getRollPolicy,
   joinPhrase
 } = require('../../stt/live-tuning');
 
-function defaultIsFastModel(modelKey) {
+function defaultRollPolicy(modelKey) {
   try {
-    return getModel(modelKey).fast === true;
+    return getRollPolicy(getModel(modelKey));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -57,7 +58,13 @@ function createLiveDictation(deps) {
   const idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   const liveIdleUnloadMs = deps.liveIdleUnloadMs ?? LIVE_IDLE_UNLOAD_MS;
   const focusRetryDelayMs = deps.focusRetryDelayMs ?? 45;
-  const checkFastModel = deps.isFastModel ?? defaultIsFastModel;
+  // Preserve explicit legacy isFastModel overrides from callers/tests while using
+  // two-speed rolling policies (commit for fast models, adaptive draft for larger ones) by default.
+  const resolveRollPolicy = deps.getRollPolicy ?? (deps.isFastModel
+    ? (modelKey) => (deps.isFastModel(modelKey) === true
+      ? { mode: 'commit', rollIntervalMs: TUNING.local.rollIntervalMs, minRollMs: TUNING.local.minRollMs, rollThrottle: TUNING.local.rollThrottle }
+      : null)
+    : defaultRollPolicy);
   const sessions = new Map();
   let nextId = 0;
 
@@ -214,13 +221,25 @@ function createLiveDictation(deps) {
     }
     const elapsedMs = Date.now() - t0;
     // Adaptive throttle: keep rolling decode from monopolizing the CPU on slower machines.
-    const throttle = session.tuning.rollThrottle || 2.5;
-    const nextIntervalMs = Math.max(session.tuning.rollIntervalMs, elapsedMs * throttle);
+    const policy = session.rollPolicy || session.tuning;
+    const throttle = policy.rollThrottle || 2.5;
+    const nextIntervalMs = Math.max(policy.rollIntervalMs, elapsedMs * throttle);
     session.nextRollSample = Math.max(session.nextRollSample, end + Math.round(nextIntervalMs * SAMPLE_RATE / 1000));
     if (session.cancelled || session.ending || generation !== session.phraseGen || session.finalPending > 0) return;
     if (!result || !result.success || !result.text) return;
     if (result.model) session.model = result.model;
     if (session.firstPreviewMs === null) session.firstPreviewMs = Date.now() - session.startedAt;
+
+    // Larger models show caption-only rolling drafts without prematurely typing flickering text.
+    if (policy.mode === 'draft') {
+      const draft = String(result.text).trim();
+      session.draft = draft;
+      if (draft !== session.lastDraftSent) {
+        session.lastDraftSent = draft;
+        notify(session, 'preview', { text: session.text, draft });
+      }
+      return;
+    }
 
     const { stableAppend, draft } = session.agreement.update(result.text);
     session.draft = draft;
@@ -233,16 +252,17 @@ function createLiveDictation(deps) {
   }
 
   function maybeScheduleRoll(session) {
-    if (!session.fastModel || session.engine !== 'local') return;
+    const policy = session.rollPolicy;
+    if (!policy || session.engine !== 'local') return;
     if (session.cancelled || session.ending || session.unconfirmedFrom !== null) return;
     if (session.rollInFlight || session.finalPending > 0 || !session.segmenter.hasOpenPhrase) return;
     const start = session.segmenter.openPhraseStart;
     const end = session.segmenter.totalSamples;
-    if (start === null || end - start < Math.round(session.tuning.minRollMs * SAMPLE_RATE / 1000)) return;
+    if (start === null || end - start < Math.round(policy.minRollMs * SAMPLE_RATE / 1000)) return;
     if (end < session.nextRollSample) return;
 
     session.rollInFlight = true;
-    session.nextRollSample = end + Math.round(session.tuning.rollIntervalMs * SAMPLE_RATE / 1000);
+    session.nextRollSample = end + Math.round(policy.rollIntervalMs * SAMPLE_RATE / 1000);
     const generation = session.phraseGen;
     session.queue = session.queue
       .then(() => processRoll(session, start, end, generation))
@@ -309,7 +329,9 @@ function createLiveDictation(deps) {
     const chosenEngine = engine === 'gemini' ? 'gemini' : 'local';
     const chosenModel = modelKey || config.localModelKey;
     const tuning = TUNING[chosenEngine];
-    const fastModel = chosenEngine === 'local' && tuning.rollIntervalMs > 0 && checkFastModel(chosenModel) === true;
+    const rawPolicy = chosenEngine === 'local' && tuning.rollIntervalMs > 0 ? resolveRollPolicy(chosenModel) : null;
+    const rollPolicy = rawPolicy && rawPolicy.rollIntervalMs > 0 ? rawPolicy : null;
+    const fastModel = rollPolicy?.mode === 'commit';
     const twoPass = !!refinement?.active && typeof deps.refineSession === 'function';
     const session = {
       id: ++nextId,
@@ -319,6 +341,7 @@ function createLiveDictation(deps) {
       hint: hint || uiLanguage,
       target: target || null,
       tuning,
+      rollPolicy,
       fastModel,
       twoPass,
       pass2Model: refinement?.pass2Model || null,

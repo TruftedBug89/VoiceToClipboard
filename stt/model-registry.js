@@ -43,6 +43,7 @@ const entries = {
  ramEstimate: 'about 180 MB RAM',
  sourceUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-en-2023-06-26',
  license: 'Apache-2.0',
+ fast: true,
  notes: 'Zipformer Transducer INT8 (LibriSpeech). English only.'
  },
  'mini-multilingual': {

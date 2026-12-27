@@ -27,6 +27,28 @@ const TUNING = {
   }
 };
 
+// Adaptive caption-only rolling previews for larger offline models. Fast models
+// use LocalAgreement-3 ('commit'); larger models only update the floating pill
+// ('draft') and throttle aggressively on CPU so typing never flickers or stalls.
+const HEAVY_DRAFT_KEYS = new Set(['big-multilingual', 'rumble-2-flash']);
+const DRAFT_TUNING = {
+  standard: { mode: 'draft', rollIntervalMs: 900, minRollMs: 700, rollThrottle: 2.5 },
+  heavy: { mode: 'draft', rollIntervalMs: 1400, minRollMs: 1000, rollThrottle: 3.0 }
+};
+
+function getRollPolicy(model) {
+  if (!model) return null;
+  if (model.fast === true) {
+    return {
+      mode: 'commit',
+      rollIntervalMs: TUNING.local.rollIntervalMs,
+      minRollMs: TUNING.local.minRollMs,
+      rollThrottle: TUNING.local.rollThrottle
+    };
+  }
+  return HEAVY_DRAFT_KEYS.has(model.key) ? { ...DRAFT_TUNING.heavy } : { ...DRAFT_TUNING.standard };
+}
+
 /**
  * Joins a newly recognized phrase onto the transcript with a single separating space.
  * @param {string} existing
@@ -46,5 +68,7 @@ module.exports = {
   SAMPLE_RATE,
   LIVE_IDLE_UNLOAD_MS,
   TUNING,
+  DRAFT_TUNING,
+  getRollPolicy,
   joinPhrase
 };
