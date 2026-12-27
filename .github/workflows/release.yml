@@ -1,0 +1,77 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and upload (e.g. v5.6.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-upload:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TARGET_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Syntax check
+        run: npm run check
+      - name: Tests
+        run: npm test
+      - name: i18n parity
+        run: npm run check:i18n
+      - name: Build Windows NSIS installer and portable exe
+        run: npx electron-builder --win nsis portable --x64 --publish never
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setup = "dist/VoiceToClipboard-$version-Setup.exe"
+          $portable = "dist/VoiceToClipboard-$version-portable.exe"
+          foreach ($file in @($setup, $portable)) {
+            if (!(Test-Path $file)) { throw "Missing build artifact: $file" }
+          }
+          $lines = @($setup, $portable) | ForEach-Object {
+            $hash = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLower()
+            $name = Split-Path $_ -Leaf
+            "$hash  $name"
+          }
+          $lines | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+      - name: Upload assets to GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setup = "dist/VoiceToClipboard-$version-Setup.exe"
+          $portable = "dist/VoiceToClipboard-$version-portable.exe"
+          $exists = gh release view $env:TARGET_TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TARGET_TAG $setup $portable dist/SHA256SUMS.txt `
+              --title "VoiceToClipboard $env:TARGET_TAG (Windows)" `
+              --generate-notes `
+              --latest
+          } else {
+            gh release upload $env:TARGET_TAG $setup $portable dist/SHA256SUMS.txt --clobber
+          }
