@@ -208,9 +208,20 @@ function cooldownKey(rawKey) {
 }
 
 async function getSettingsSnapshot(sttService) {
-    const config = loadConfig();
-    const localModelKey = getModelKey(config.localTier, config.localLanguage);
-    const modelStatus = sttService ? await sttService.getStatus(localModelKey) : { installed: false, available: false, reason: null };
+    let config = loadConfig();
+    let localModelKey = getModelKey(config.localTier, config.localLanguage);
+    let modelStatus = { installed: false, available: false, reason: null };
+    if (sttService) {
+        // A slow model check can outlive a Live toggle or a newer settings broadcast.
+        // Refresh from memory after each await, rechecking only if the model changed.
+        let checkedKey;
+        do {
+            checkedKey = localModelKey;
+            modelStatus = await sttService.getStatus(checkedKey);
+            config = loadConfig();
+            localModelKey = getModelKey(config.localTier, config.localLanguage);
+        } while (checkedKey !== localModelKey);
+    }
     return {
         sttEngine: config.sttEngine,
         localTier: config.localTier,

@@ -103,9 +103,8 @@ if (!gotTheLock) {
   broadcastSettingsChanged(sttService, updateTray);
   },
   onLiveDictationChange: (checked) => {
-  saveConfig({ liveDictation: checked });
-  updateTray();
-  broadcastSettingsChanged(sttService, updateTray);
+  if (!saveConfig({ liveDictation: checked })) return updateTray();
+  broadcastSettingsChanged(sttService, updateTray).catch(() => logger.warn('[main] Live settings refresh failed'));
   },
   onCaretMicChange: (checked) => {
   saveConfig({ caretMic: checked });

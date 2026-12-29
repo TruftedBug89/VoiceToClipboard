@@ -157,12 +157,7 @@ window.VTC = window.VTC || {};
 
  const isSettingsOpen = settingsModal && settingsModal.classList.contains('active');
  if (!wasDrag && isMicClick && !isSettingsOpen) {
- const isRecording = window.VTC?.recording?.isRecording;
- if (!isRecording) {
- window.VTC?.recording?.startRecording();
- } else {
- window.VTC?.recording?.stopRecording();
- }
+ window.VTC?.recording?.toggleRecording();
  }
  });
 
@@ -217,16 +212,15 @@ window.VTC = window.VTC || {};
  });
 
  document.addEventListener('keydown', (e) => {
- const isRecording = window.VTC?.recording?.isRecording;
+ const recorder = window.VTC?.recording;
  // Settings owns Escape while its dialog is open; otherwise this
  // listener would both cancel recording and close the modal.
  if (e.key === 'Escape' && settingsModal?.classList.contains('active')) return;
  if ((e.key === 'Enter' || e.key === ' ') && e.target === micBtn) {
  e.preventDefault();
- if (!isRecording) window.VTC?.recording?.startRecording();
- else window.VTC?.recording?.stopRecording();
- } else if (isRecording && e.key === 'Escape') {
- window.VTC?.recording?.cancelRecording();
+ if (!e.repeat) recorder?.toggleRecording();
+ } else if (recorder?.isBusy && e.key === 'Escape') {
+ recorder.cancelRecording();
  }
  });
 

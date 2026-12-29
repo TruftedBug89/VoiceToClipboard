@@ -40,6 +40,13 @@ async function check() {
     const web = window.webContents;
     const run = script => web.executeJavaScript(script);
     const click = selector => run('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    async function waitForUi(expression) {
+        for (let attempt = 0; attempt < 50; attempt++) {
+            if (await run(expression)) return;
+            await delay(50);
+        }
+        assert.fail('Settings UI did not reach ' + expression);
+    }
     async function capture(name) {
         if (!process.argv.includes('--capture') && !(process.argv.includes('--picker-only') && (name.endsWith('-picker') || name === 'transcription'))) return;
         await web.capturePage();
@@ -91,8 +98,7 @@ async function check() {
         return { success: true, enabled: config.caretMic, settings: config.caretMicSettings };
     });
     await window.loadFile(path.join(source, 'index.html'), { query: { settings: '1' } });
-    await delay(450);
-    assert.equal(await run("document.querySelector('#local-tier-select').value"), 'mini');
+    await waitForUi("document.querySelector('#local-tier-select').value === 'mini'");
     assert.equal(await run("document.querySelectorAll('.model-option').length"), Object.keys(MODEL_REGISTRY).length);
     assert.equal(await run("document.querySelector('#model-card').checkVisibility()"), true);
     await capture('transcription');
@@ -145,8 +151,8 @@ async function check() {
     assert.equal(config.geminiModel, GEMINI_MODELS[1]);
     for (const [width, lang] of [[800, 'en'], [360, 'es'], [420, 'zh']]) {
         window.setSize(width, width === 800 ? 690 : 520);
-        // Hidden windows can defer layout until Chromium paints a frame.
-        await web.capturePage();
+        // A hidden window can report its new layout before the GPU has a frame to capture.
+        await waitForUi('Math.abs(innerWidth - ' + width + ') <= 2');
         await run("document.querySelector('#ui-language-select').value = '" + lang + "'; document.querySelector('#ui-language-select').dispatchEvent(new Event('change'))");
         await delay(350);
         assert.equal(config.uiLanguage, lang);
@@ -171,12 +177,22 @@ async function check() {
 
     window.setSize(800, 690);
     await click('[aria-controls=panel-output]');
-    // Live dictation is on by default and its switch saves on its own channel.
-    assert.equal(await run("document.querySelector('#live-dictation-checkbox').checked"), true);
-    await click('#live-dictation-checkbox');
-    await delay(200);
-    assert.equal(config.liveDictation, false);
-    assert.equal(await run("document.querySelector('#live-dictation-checkbox').checked"), false);
+    // Both the switch and a tray broadcast must leave the next recording in the chosen mode.
+    const liveChecked = "document.querySelector('#live-dictation-checkbox').checked";
+    const liveConfig = 'VTC.settings.currentSttConfig.liveDictation';
+    assert.equal(await run(liveChecked), true);
+    for (const enabled of [false, true, false]) {
+        await click('#live-dictation-checkbox');
+        await waitForUi(liveConfig + ' === ' + enabled);
+        assert.equal(config.liveDictation, enabled);
+        assert.equal(await run(liveChecked), enabled);
+    }
+    for (const enabled of [true, false]) {
+        config.liveDictation = enabled;
+        web.send('settings-changed', config);
+        await waitForUi(liveConfig + ' === ' + enabled);
+        assert.equal(await run(liveChecked), enabled);
+    }
     assert.equal(await run("document.querySelector('#two-pass-checkbox').checked"), false);
     await click('#two-pass-checkbox');
     await delay(200);
@@ -250,6 +266,7 @@ async function check() {
     assert.equal(await run("document.querySelector('[aria-controls=panel-updates] .update-ping').checkVisibility()"), true);
 
     if (process.argv.includes('--frames')) await measureWidget();
+    await require('./smoke-dictation').checkDictation(source, config);
     assert.equal(mediaRequests, 0);
     console.log('Settings smoke test passed in English, Spanish and Chinese.');
 }

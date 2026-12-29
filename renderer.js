@@ -12,20 +12,16 @@
         if (document.getElementById('settings-modal')?.classList.contains('active')) {
             await window.VTC.settings.refreshSettingsUi(snapshot);
         }
-        if (!document.body.classList.contains('settings-window')) await window.VTC.settings.checkApiKeyStatus(snapshot);
+        if (!document.body.classList.contains('settings-window') && !window.VTC.recording.isBusy) {
+            await window.VTC.settings.checkApiKeyStatus(snapshot);
+        }
     });
 
     window.api?.on('models-changed', async () => {
         if (document.body.classList.contains('settings-window')) await window.VTC.settings.loadModelCatalog();
     });
 
-    window.api?.on('toggle-recording', () => {
-        if (!window.VTC.recording.isRecording) {
-            window.VTC.recording.startRecording();
-        } else {
-            window.VTC.recording.stopRecording();
-        }
-    });
+    window.api?.on('toggle-recording', () => window.VTC.recording.toggleRecording());
 
     window.api?.on('open-settings', () => {
         window.VTC.settings.openSettings(true);
@@ -70,7 +66,7 @@
 
         // Safety watchdog: ensure STARTING badge is NEVER stuck on screen
         const safetyWatchdog = setTimeout(() => {
-            if (!window.VTC.recording.isRecording && !window.VTC.recording.isStartingRecording) {
+            if (!window.VTC.recording.isBusy) {
                 window.VTC.recording.hideStatus();
             }
         }, 1200);
@@ -78,10 +74,11 @@
         try {
             // A failed config round-trip must not skip the settings-window
             // branch below; fall back to defaults instead of a dead surface.
-            const snapshot = await window.api?.getSttConfig()?.catch((error) => {
+            const initial = await window.api?.getSttConfig()?.catch((error) => {
                 console.error('getSttConfig failed:', error);
                 return null;
             });
+            const snapshot = window.VTC.settings.currentSttConfig || initial;
             if (snapshot) {
                 window.VTC.settings.applyAppearanceSnapshot(snapshot);
                 window.VTC.i18n.applyI18n(snapshot?.uiLanguage || 'en');
@@ -97,7 +94,7 @@
                 // and skip ALL field syncing (engine groups, tier values,
                 // checkboxes, history). Refresh directly instead - this is
                 // what actually populates the offline-models view.
-                await window.VTC.settings.refreshSettingsUi(snapshot).catch((e) => {
+                await window.VTC.settings.refreshSettingsUi(window.VTC.settings.currentSttConfig).catch((e) => {
                     console.error('[render] settings refresh failed:', e);
                 });
                 document.getElementById('close-modal-btn')?.focus?.();
@@ -105,7 +102,7 @@
             }
 
             // Only settings needs the full model catalog.
-            window.VTC.settings.checkApiKeyStatus(snapshot).catch(() => {});
+            if (!window.VTC.recording.isBusy) window.VTC.settings.checkApiKeyStatus(snapshot).catch(() => {});
 
             window.VTC.visualizer.startVisualizer();
 
@@ -145,7 +142,7 @@
             clearTimeout(safetyWatchdog);
             const bootElapsed = Date.now() - bootStartedAt;
             setTimeout(() => {
-                if (!window.VTC.recording.isRecording && !window.VTC.recording.isStartingRecording) {
+                if (!window.VTC.recording.isBusy) {
                     window.VTC.recording.hideStatus();
                 }
             }, Math.max(50, Math.min(500, 500 - bootElapsed)));

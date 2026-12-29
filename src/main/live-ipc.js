@@ -65,8 +65,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     },
     // The widget stopped sending audio without ending the session: deliver what was said.
     onIdle: async (sessionId) => {
-      const result = await live.end(sessionId);
-      hooks.onSessionEnd?.();
+      const result = await endSession(sessionId, false);
       sendToWidget('live-update', { sessionId, kind: 'ended', result });
     },
     appendHistory: appendTranscriptionToHistory,
@@ -77,6 +76,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
   const isWidget = (event) => !!windows.mainWindow && !windows.mainWindow.isDestroyed() &&
     event.sender === windows.mainWindow.webContents;
   let starting = false;
+  let ending = null;
 
   ipcMain.handle('live-begin', async (event, options) => {
     if (!isWidget(event)) return { ok: false, code: 'FORBIDDEN' };
@@ -86,7 +86,7 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
       if (fromCaret) hooks.onStartFailed?.();
       return { ok: false, code };
     };
-    if (starting || live.activeCount > 0) return fail('BUSY');
+    if (starting || ending || live.activeCount > 0) return fail('BUSY');
     starting = true;
     try {
       const config = loadConfig();
@@ -136,30 +136,45 @@ function startLiveDictation({ sttService, geminiTranscriber, updateTray = () => 
     live.push(sessionId, new Float32Array(pcm), Math.max(0, Math.min(255, level)));
   });
 
-  ipcMain.handle('live-end', (event, sessionId, cancel) => {
-    if (!isWidget(event) || !Number.isInteger(sessionId)) return { success: false, code: 'FORBIDDEN' };
+  // Idle and a widget stop can overlap. Keep ownership through final delivery, even after
+  // the audio session has left the manager, and never reset a newer pill for an unknown id.
+  function endSession(sessionId, cancel) {
+    if (ending?.sessionId === sessionId) {
+      if (cancel && live.has(sessionId)) return live.end(sessionId, { cancel: true });
+      return ending.result;
+    }
+    if (!live.has(sessionId)) return { success: false, code: 'NO_SESSION' };
     const started = Date.now();
-    return live.end(sessionId, { cancel: cancel === true })
+    const result = live.end(sessionId, { cancel })
       .then((result) => {
-        hooks.onSessionEnd?.();
         logger.info(`[main] live DONE | session: ${sessionId} | ok: ${!!result.success} | code: ${result.code || 'ok'} | phrases: ${result.phrases ?? 0} | rolls: ${result.rollCalls ?? 0} | previewMs: ${result.firstPreviewMs ?? '-'} | typed: ${result.typedChars ?? 0} | held: ${result.heldChars ?? 0} | ms: ${Date.now() - started}`);
         return result;
       })
       .catch((error) => {
-        hooks.onSessionEnd?.();
         logger.error(`[main] live end failed | ${sanitizeErrorMessage(error)}`);
         return { success: false, code: 'TRANSCRIPTION_ERROR', error: sanitizeErrorMessage(error) };
+      })
+      .finally(() => {
+        ending = null;
+        hooks.onSessionEnd?.();
       });
+    ending = { sessionId, result };
+    return result;
+  }
+
+  ipcMain.handle('live-end', (event, sessionId, cancel) => {
+    if (!isWidget(event) || !Number.isInteger(sessionId)) return { success: false, code: 'FORBIDDEN' };
+    return endSession(sessionId, cancel === true);
   });
 
   ipcMain.handle('set-live-dictation', async (event, enabled) => {
     const sender = event.sender;
     const allowed = [windows.mainWindow, windows.settingsWindow]
       .some((window) => window && !window.isDestroyed() && window.webContents === sender);
-    if (!allowed) return { success: false };
-    saveConfig({ liveDictation: enabled !== false });
+    if (!allowed || typeof enabled !== 'boolean') return { success: false };
+    if (!saveConfig({ liveDictation: enabled })) return { success: false };
     await windows.broadcastSettingsChanged(sttService, updateTray);
-    return { success: true };
+    return { success: true, liveDictation: loadConfig().liveDictation !== false };
   });
 
   ipcMain.handle('set-two-pass-settings', async (event, payload = {}) => {

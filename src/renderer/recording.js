@@ -1,595 +1,284 @@
-// src/renderer/recording.js
-// Audio recording lifecycle, VAD frame evaluation, IPC transcription dispatch, and Transcribe Again retry logic.
-
+// Single owner for widget, hotkey and caret dictation. A mode change affects the next start.
+// Each async callback closes over its own take and must still own the expected phase to act.
 window.VTC = window.VTC || {};
 
 (function () {
-    let isRecording = false;
-    let isStartingRecording = false;
-    let recordingSessionId = 0;
-    let mediaRecorder = null;
-    let audioChunks = [];
-    let cancelPending = false;
-    let lastAudio = null;
-
-    let audioCtx = null;
-    let analyser = null;
-    let source = null;
-    let vadTimer = null;
-    let vadBuffer = null;
-
-    // VAD & silence auto-stop state
-    // Created per session from src/renderer/silence-watchdog.js (shared with live dictation).
-    let watchdog = null;
-    let recordStartTime = 0;
-    let vadMin = 0, vadMax = 0, vadSum = 0, vadCount = 0;
-    let vadBlockEntries = 0, vadErrors = 0;
-
-    // DOM Elements
+    const { recordingStatus: status, recordingOutput: output } = window.VTC;
+    const { setStatus, hideStatus, scheduleHide } = status;
     const micBtn = document.getElementById('mic-button');
     const micContainer = document.getElementById('mic-container');
-    const statusBadge = document.getElementById('status-badge');
-    const statusText = document.getElementById('status-text');
-    const statusNew = document.getElementById('status-new');
-    const statusDraft = document.getElementById('status-draft');
-    const retryBtn = document.getElementById('retry-btn');
-    const retranscribeBtn = document.getElementById('retranscribe-btn');
-    const cancelBtn = document.getElementById('cancel-btn');
+    /** @typedef {{phase: 'starting'|'recording'|'draining'|'idle', caretTarget?: boolean,
+     * config?: object, live?: object, ctx?: AudioContext, stream?: MediaStream,
+     * analyser?: AnalyserNode, source?: MediaStreamAudioSourceNode, recorder?: MediaRecorder,
+     * chunks?: Blob[], timer?: number, watchdog?: object, startedAt?: number,
+     * released?: boolean, submitted?: boolean}} Take */
+    /** @type {Take|null} */
+    let current = null;
 
-    function log(msg) {
-        try { window.api?.rendererLog(String(msg)); } catch (e) {}
+    function log(message) {
+        try { window.api?.rendererLog(String(message)); } catch {}
     }
 
-    function setStatus(mode, text) {
-        const trText = window.VTC?.i18n?.tr(text) || text;
-        if (statusNew) { statusNew.textContent = ''; statusNew.classList.remove('pop'); }
-        if (statusDraft) statusDraft.textContent = '';
-        if (statusText && statusText.textContent !== trText) {
-            statusText.textContent = trText;
+    function phase(take, next) {
+        take.phase = next;
+        const recording = next === 'recording';
+        document.body.classList.toggle('is-recording', recording);
+        for (const element of [micBtn, micContainer]) {
+            element?.classList.toggle('recording', recording);
+            element?.classList.toggle('transcribing', next === 'draining');
         }
-        if (statusBadge) {
-            statusBadge.style.setProperty('--mic-level', '0');
-            statusBadge.classList.remove('busy', 'done', 'dim', 'err', 'caption');
-            if (mode) statusBadge.classList.add(mode);
-            statusBadge.classList.add('visible');
-        }
-    }
-
-    function hideStatus() {
-        if (statusBadge) statusBadge.classList.remove('visible');
-    }
-
-    let fallbackStatusTimer = null;
-
-    // Degraded-mode feedback after a Gemini fallback: persists until the next
-    // successful transcription or an 8s timeout, whichever comes first.
-    function setFallbackStatus(msg) {
-        setStatus('busy', msg);
-        if (fallbackStatusTimer) clearTimeout(fallbackStatusTimer);
-        fallbackStatusTimer = setTimeout(() => {
-            fallbackStatusTimer = null;
-            if (!isRecording && !isStartingRecording) hideStatus();
-        }, 8000);
-    }
-
-    function clearFallbackStatus() {
-        if (fallbackStatusTimer) {
-            clearTimeout(fallbackStatusTimer);
-            fallbackStatusTimer = null;
+        window.VTC.interaction?.refreshMouseIgnore();
+        if (recording) {
+            window.VTC.visualizer?.startVisualizer();
+            micBtn?.classList.add('pop');
+            setTimeout(() => micBtn?.classList.remove('pop'), 520);
         }
     }
 
-    function isRetryableFailure(code) {
-        return code && code !== 'NO_SPEECH' && code !== 'MIC_TOO_QUIET';
-    }
-
-    function showRetryButton() {
-        if (!retryBtn || !lastAudio) return;
-        document.body.classList.add('has-retry');
-        window.VTC?.interaction?.refreshMouseIgnore();
-    }
-
-    function hideRetryButton() {
-        if (!retryBtn) return;
-        document.body.classList.remove('has-retry');
-        window.VTC?.interaction?.refreshMouseIgnore();
-    }
-
-    function refreshRetranscribeBtn() {
-        if (!retranscribeBtn) return;
-        const has = !!(lastAudio && !isRecording && !isStartingRecording);
-        retranscribeBtn.style.display = has ? 'flex' : 'none';
-        if (has) window.VTC?.interaction?.refreshMouseIgnore();
-    }
-
-    function processVadFrame(dataArray) {
-        const calculateSpeechVolume = window.VTC?.vad?.calculateSpeechVolume;
-        if (!calculateSpeechVolume) return;
-
-        const currentVol = calculateSpeechVolume(dataArray);
-        const smoothed = (window.VTC.vad.smoothedSpeechVolume || 0) * 0.65 + currentVol * 0.35;
-        window.VTC.vad.smoothedSpeechVolume = smoothed;
-
-        vadMin = vadCount === 0 ? smoothed : Math.min(vadMin, smoothed);
-        vadMax = Math.max(vadMax, smoothed);
-        vadSum += smoothed;
-        vadCount++;
-
-        const currentSttConfig = window.VTC?.settings?.currentSttConfig;
-        const silenceThresholdSlider = document.getElementById('silence-threshold-slider');
-        const silenceThresh = (currentSttConfig && typeof currentSttConfig.silenceThreshold === 'number')
-            ? currentSttConfig.silenceThreshold
-            : (parseInt(silenceThresholdSlider ? silenceThresholdSlider.value : 12) || 12);
-
-        const settingsModal = document.getElementById('settings-modal');
-        if (settingsModal && settingsModal.classList.contains('active')) {
-            window.VTC?.vad?.updateMeterUI(smoothed, silenceThresh);
+    function processVadFrame(vadBuffer) {
+        const take = current;
+        const vad = window.VTC.vad;
+        if (!take?.watchdog || !vad?.calculateSpeechVolume) return;
+        const volume = (vad.smoothedSpeechVolume || 0) * 0.65 + vad.calculateSpeechVolume(vadBuffer) * 0.35;
+        vad.smoothedSpeechVolume = volume;
+        if (take.live) {
+            take.live.level = volume;
+            status.updateLevel(volume);
         }
-
-        if (currentSttConfig && currentSttConfig.autoStopEnabled) {
-            vadBlockEntries++;
-            if (vadBlockEntries === 1) log(`[render] VAD block entered | autoStop=true`);
-            try {
-                if (watchdog) watchdog.feed({
-                    volume: smoothed,
-                    threshold: silenceThresh,
-                    autoStop: true,
-                    autoStopSeconds: currentSttConfig.autoStopSeconds || 3.5,
-                    elapsedMs: Date.now() - recordStartTime,
-                    now: performance.now()
-                });
-            } catch (vadErr) {
-                vadErrors++;
-                if (vadErrors <= 3) log(`[render] VAD exception: ${String(vadErr && vadErr.stack ? vadErr.stack : vadErr).slice(0, 300)}`);
-            }
+        const config = window.VTC.settings?.currentSttConfig || take.config;
+        const threshold = config.silenceThreshold ?? 12;
+        if (document.getElementById('settings-modal')?.classList.contains('active')) {
+            vad.updateMeterUI(volume, threshold);
         }
+        take.watchdog.feed({
+            volume, threshold, autoStop: config.autoStopEnabled === true,
+            autoStopSeconds: config.autoStopSeconds || 3.5,
+            elapsedMs: Date.now() - take.startedAt, now: performance.now()
+        });
     }
 
-    function stopVadSampling() {
-        if (vadTimer) {
-            clearInterval(vadTimer);
-            vadTimer = null;
-        }
-        vadBuffer = null;
-    }
-
-    function startVadSampling() {
-        stopVadSampling();
-        if (!analyser) return;
-        vadBuffer = new Uint8Array(analyser.frequencyBinCount);
-        vadTimer = setInterval(() => {
-            if (!isRecording || !analyser) return;
-            if (vadBuffer.length !== analyser.frequencyBinCount) {
-                vadBuffer = new Uint8Array(analyser.frequencyBinCount);
-            }
-            analyser.getByteFrequencyData(vadBuffer);
+    function startVad(take) {
+        take.startedAt = Date.now();
+        take.watchdog = window.VTC.silenceWatchdog.createSilenceWatchdog({
+            onAutoStop: () => stopRecording(),
+            onPause: remaining => { if (!take.live) setStatus('busy', 'PAUSE (' + remaining.toFixed(1) + 's)'); },
+            onSpeechResumed: () => { if (!take.live) setStatus('', 'REC'); },
+            onDeadMic: volume => log('[render] VAD watchdog: no speech armed after 8s (level=' + volume.toFixed(1) + ')')
+        });
+        const vadBuffer = new Uint8Array(take.analyser.frequencyBinCount);
+        take.timer = setInterval(() => {
+            if (current !== take || take.phase !== 'recording') return;
+            take.analyser.getByteFrequencyData(vadBuffer);
             processVadFrame(vadBuffer);
         }, 40);
     }
 
-    async function startRecording() {
-        // Live dictation owns the whole session when it is enabled (src/renderer/live.js).
-        if (window.VTC?.live?.handlesStart()) return window.VTC.live.startRecording();
-        if (isRecording || isStartingRecording || (micBtn && micBtn.classList.contains('transcribing'))) return;
-        isStartingRecording = true;
-        const sessionId = ++recordingSessionId;
-        lastAudio = null;
-        hideRetryButton();
-        refreshRetranscribeBtn();
-        let stream = null;
-        const t = window.VTC?.i18n?.t || ((k) => k);
-
-        try {
-            window.VTC?.vad?.stopSettingsMicPreview();
-            window.api?.widgetRaise();
-            setStatus('busy', 'STARTING');
-            const sttConfig = window.VTC?.settings?.currentSttConfig || await window.api?.getSttConfig();
-            if (window.VTC?.settings && sttConfig) window.VTC.settings.currentSttConfig = sttConfig;
-            log(`[render] record start | autoStop=${!!sttConfig?.autoStopEnabled} (${sttConfig?.autoStopSeconds}s) | threshold=${sttConfig?.silenceThreshold} | engine=${sttConfig?.sttEngine}`);
-            
-            watchdog = window.VTC?.silenceWatchdog?.createSilenceWatchdog?.({
-                onAutoStop: stopRecording,
-                onPause: (remaining) => setStatus('busy', `PAUSE (${remaining.toFixed(1)}s)`),
-                onSpeechResumed: () => setStatus('', 'REC'),
-                onDeadMic: (volume, threshold) => log(`[render] VAD watchdog: no speech armed after 8s (smoothed=${volume.toFixed(1)}, thresh=${threshold}, ctx=${audioCtx ? audioCtx.state : 'none'})`)
-            }) || null;
-            vadMin = 0; vadMax = 0; vadSum = 0; vadCount = 0;
-            vadBlockEntries = 0; vadErrors = 0;
-
-            if (sttConfig?.sttEngine === 'gemini') {
-                const status = await window.api?.getApiKeyStatus();
-                if (!status?.hasKey) {
-                    setStatus('err', 'NO API KEY');
-                    setTimeout(hideStatus, 2500);
-                    window.VTC?.settings?.openSettings();
-                    return;
-                }
-            } else {
-                if (!sttConfig?.modelAvailable) {
-                    setStatus('err', 'MODEL UNAVAILABLE');
-                    setTimeout(hideStatus, 2500);
-                    window.VTC?.settings?.openSettings();
-                    return;
-                }
-                if (!sttConfig?.isDownloaded) {
-                    setStatus('err', 'MODEL NOT DOWNLOADED');
-                    setTimeout(hideStatus, 2500);
-                    window.VTC?.settings?.openSettings();
-                    return;
-                }
-            }
-
-            if (!sttConfig || sttConfig.playFinishSound !== false) window.VTC?.audio?.playBeep(880, 0.08);
-            // The widget has a separate renderer from the device selector.
-            window.VTC.audio.micDeviceId = sttConfig?.micDeviceId || '';
-            stream = await window.VTC.audio.getMicStream();
-
-            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') {
-                try { await audioCtx.resume(); } catch (error) {}
-            }
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 64;
-            source = audioCtx.createMediaStreamSource(stream);
-            source.connect(analyser);
-
-            const mimeType = window.VTC?.audio?.getRecorderMimeType();
-            mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-            audioChunks = [];
-            cancelPending = false;
-
-            mediaRecorder.onerror = () => {
-                if (sessionId !== recordingSessionId) return;
-                cancelPending = true;
-                window.api?.prepareLocalRecording?.(false);
-                isRecording = false;
-                stopVadSampling();
-                window.VTC?.visualizer?.stopVisualizer();
-                isStartingRecording = false;
-                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-                    try { mediaRecorder.stop(); } catch (error) {}
-                }
-                if (stream) stream.getTracks().forEach(track => track.stop());
-                if (audioCtx) {
-                    try { audioCtx.close(); } catch (error) {}
-                    audioCtx = null;
-                }
-                mediaRecorder = null;
-                analyser = null;
-                source = null;
-                document.body.classList.remove('is-recording');
-                if (micBtn) micBtn.classList.remove('recording', 'transcribing');
-                if (micContainer) micContainer.classList.remove('recording', 'transcribing');
-                refreshRetranscribeBtn();
-                window.VTC?.interaction?.refreshMouseIgnore();
-                setStatus('err', 'RECORDING FAILED');
-            };
-            mediaRecorder.ondataavailable = event => {
-                if (sessionId === recordingSessionId && event.data.size > 0) audioChunks.push(event.data);
-            };
-
-            mediaRecorder.onstop = async () => {
-                if (!sttConfig || sttConfig.playFinishSound !== false) window.VTC?.audio?.playBeep(523, 0.1);
-                stream.getTracks().forEach(track => track.stop());
-                if (audioCtx) {
-                    try { await audioCtx.close(); } catch (error) {}
-                    audioCtx = null;
-                }
-
-                const chunks = audioChunks;
-                audioChunks = [];
-                if (sessionId !== recordingSessionId) {
-                    // Stale stop from a superseded session: do not touch shared
-                    // state owned by the newer session.
-                    cancelPending = false;
-                    return;
-                }
-                if (cancelPending) {
-                    cancelPending = false;
-                    isStartingRecording = false;
-                    return;
-                }
-
-                try {
-                    const audioBlob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-                    let float32Pcm = null;
-                    if (sttConfig?.sttEngine === 'local') {
-                        float32Pcm = await window.VTC?.audio?.audioBlobTo16kHzFloat32(audioBlob);
-                    }
-                    lastAudio = {
-                        blob: audioBlob,
-                        pcm: float32Pcm,
-                        mimeType: mimeType || 'audio/webm',
-                        engine: sttConfig?.sttEngine,
-                        sampleRate: 16000
-                    };
-
-                    let result;
-                    const uiLang = window.VTC?.i18n?.uiLang || 'en';
-                    if (sttConfig?.sttEngine === 'local') {
-                        let sumSq = 0;
-                        for (let i = 0; i < float32Pcm.length; i++) sumSq += float32Pcm[i] * float32Pcm[i];
-                        const rms = float32Pcm.length ? Math.sqrt(sumSq / float32Pcm.length) : 0;
-                        if (rms < 0.0004) {
-                            window.api?.prepareLocalRecording?.(false);
-                            lastAudio = null;
-                            isStartingRecording = false;
-                            if (micBtn) micBtn.classList.remove('transcribing');
-                            if (micContainer) micContainer.classList.remove('transcribing');
-                            refreshRetranscribeBtn();
-                            setStatus('err', 'MIC TOO QUIET');
-                            setTimeout(hideStatus, 3500);
-                            return;
-                        }
-                        result = await window.api?.transcribeAudio({
-                            engine: 'local',
-                            modelKey: sttConfig.localModelKey,
-                            pcm: float32Pcm.buffer,
-                            sampleRate: 16000,
-                            uiLanguage: uiLang
-                        });
-                    } else {
-                        result = await window.api?.transcribeAudio({
-                            engine: 'gemini',
-                            arrayBuffer: await audioBlob.arrayBuffer(),
-                            mimeType: mimeType || 'audio/webm',
-                            uiLanguage: uiLang
-                        });
-                    }
-
-                    if (sessionId !== recordingSessionId) return;
-                    if (micBtn) micBtn.classList.remove('transcribing');
-                    if (micContainer) micContainer.classList.remove('transcribing');
-                    isStartingRecording = false;
-
-                    if (result?.success) {
-                        hideRetryButton();
-                        refreshRetranscribeBtn();
-                        if (micBtn) {
-                            micBtn.classList.remove('show-error');
-                            micBtn.classList.add('show-check');
-                            setTimeout(() => micBtn?.classList.remove('show-check'), 1400);
-                        }
-                        log(`[render] transcribe OK | engine: ${sttConfig?.sttEngine || '?'}`);
-                        clearFallbackStatus();
-                        setStatus('done', result.typed ? '✓ TYPED' : '✓ COPIED');
-                        setTimeout(hideStatus, 1600);
-                        if (!sttConfig || sttConfig.playFinishSound !== false) window.VTC?.audio?.playFinishChime();
-                    } else {
-                        log(`[render] transcribe FAIL | code: ${result?.code} | err: ${result?.error || ''} | engine: ${sttConfig?.sttEngine || '?'}`);
-                        setStatus('err', transcriptionErrorText(result?.code, t));
-                        window.VTC?.audio?.triggerErrorState();
-                        if (isRetryableFailure(result?.code)) {
-                            showRetryButton();
-                            setTimeout(hideStatus, 5000);
-                        } else {
-                            lastAudio = null;
-                            setTimeout(hideStatus, 3500);
-                        }
-                        refreshRetranscribeBtn();
-                    }
-                } catch (error) {
-                    if (sessionId !== recordingSessionId) return;
-                    isStartingRecording = false;
-                    if (micBtn) micBtn.classList.remove('transcribing');
-                    if (micContainer) micContainer.classList.remove('transcribing');
-                    setStatus('err', t('status.ERROR'));
-                    window.VTC?.audio?.triggerErrorState();
-                    if (lastAudio) showRetryButton();
-                    refreshRetranscribeBtn();
-                    setTimeout(hideStatus, 4000);
-                }
-            };
-
-            mediaRecorder.start();
-            if (sttConfig?.sttEngine === 'local') window.api?.prepareLocalRecording?.(true);
-            isStartingRecording = false;
-            isRecording = true;
-            startVadSampling();
-            window.VTC?.visualizer?.startVisualizer();
-            refreshRetranscribeBtn();
-            recordStartTime = Date.now();
-            document.body.classList.add('is-recording');
-
-            if (micBtn) {
-                micBtn.classList.add('pop');
-                setTimeout(() => micBtn.classList.remove('pop'), 520);
-                micBtn.classList.add('recording');
-            }
-            if (micContainer) micContainer.classList.add('recording');
-            setStatus('', 'REC');
-
-        } catch (err) {
-            if (stream) stream.getTracks().forEach(track => track.stop());
-            if (audioCtx) {
-                try { audioCtx.close(); } catch (error) {}
-                audioCtx = null;
-            }
-            analyser = null;
-            source = null;
-            console.error('Microphone error:', err);
-            setStatus('err', 'MIC UNAVAILABLE');
-            setTimeout(hideStatus, 3000);
-        } finally {
-            isStartingRecording = false;
-        }
+    function release(take) {
+        if (take.released) return;
+        take.released = true;
+        clearInterval(take.timer);
+        if (take.live) window.VTC.live.release(take.live);
+        try { take.source?.disconnect(); } catch {}
+        take.stream?.getTracks().forEach(track => track.stop());
+        try { take.ctx?.close()?.catch(() => {}); } catch {}
+        take.analyser = null;
+        if (window.VTC.vad) window.VTC.vad.smoothedSpeechVolume = 0;
+        window.VTC.visualizer?.stopVisualizer();
+        window.VTC.visualizer?.resetVisualizer();
     }
 
-    function stopRecordingCore(cancel) {
-        if (window.VTC?.live?.isActive) {
-            return cancel ? window.VTC.live.cancelRecording() : window.VTC.live.stopRecording();
-        }
-        if (!isRecording) return;
-        cancelPending = cancel;
-        const wasArmed = !!watchdog?.hasSpoken;
-        const floor = watchdog ? watchdog.noiseFloor : null;
-        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-            mediaRecorder.stop();
-        }
-        isRecording = false;
-        stopVadSampling();
-        window.VTC?.visualizer?.stopVisualizer();
-        refreshRetranscribeBtn();
-        document.body.classList.remove('is-recording');
-        if (window.VTC?.vad) window.VTC.vad.smoothedSpeechVolume = 0;
-        watchdog = null;
-
-        const currentSttConfig = window.VTC?.settings?.currentSttConfig;
-        if (vadCount > 0 && !cancel) {
-            const avg = (vadSum / vadCount).toFixed(1);
-            const eff = currentSttConfig && typeof currentSttConfig.silenceThreshold === 'number'
-                ? Math.max(6, Math.min(currentSttConfig.silenceThreshold, (floor === null ? 0 : floor) + 8))
-                : '?';
-            log(`[render] VAD summary | ${((Date.now() - recordStartTime) / 1000).toFixed(1)}s | smoothed min=${vadMin.toFixed(1)} max=${vadMax.toFixed(1)} avg=${avg} | effThresh≈${typeof eff === 'number' ? eff.toFixed(1) : eff} | armed=${wasArmed} | autoStopCfg=${!!(currentSttConfig && currentSttConfig.autoStopEnabled)} | ctx=${audioCtx ? audioCtx.state : 'closed'}`);
-        }
-
-        window.VTC?.visualizer?.resetVisualizer();
-
-        if (micBtn) {
-            micBtn.classList.remove('recording');
-            micBtn.classList.add('burst');
-            setTimeout(() => micBtn.classList.remove('burst'), 560);
-        }
-        if (micContainer) {
-            micContainer.classList.remove('recording');
-            micContainer.classList.remove('finish');
-            void micContainer.offsetWidth;
-            micContainer.classList.add('finish');
-        }
-
-        if (cancel) {
-            window.api?.prepareLocalRecording?.(false);
-            setStatus('dim', 'CANCELLED');
-            setTimeout(() => { if (!isRecording) hideStatus(); }, 1400);
-        } else {
-            if (micBtn) micBtn.classList.add('transcribing');
-            if (micContainer) micContainer.classList.add('transcribing');
-            setStatus('busy', 'TRANSCRIBING');
-            window.VTC?.visualizer?.startVisualizer();
-        }
+    function finish(take, result) {
+        if (current !== take) return;
+        release(take);
+        current = null;
+        phase(take, 'idle');
+        output.showResult(result, take.config);
     }
 
-    function stopRecording() {
-        stopRecordingCore(false);
+    async function preflight(config) {
+        if (!config) return 'ERROR';
+        if (config.sttEngine === 'gemini') {
+            return (await window.api.getApiKeyStatus())?.hasKey ? '' : 'NO API KEY';
+        }
+        if (!config.modelAvailable) return 'MODEL UNAVAILABLE';
+        return config.isDownloaded ? '' : 'MODEL NOT DOWNLOADED';
     }
 
-    function cancelRecording() {
-        audioChunks = [];
-        lastAudio = null;
-        hideRetryButton();
-        refreshRetranscribeBtn();
-        stopRecordingCore(true);
+    const starting = take => current === take && take.phase === 'starting';
+
+    async function openMic(take) {
+        const stream = await window.VTC.audio.getMicStream();
+        if (!starting(take)) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        take.stream = stream;
+        for (const track of stream.getTracks()) {
+            track.addEventListener('ended', () => { if (current === take) stopRecording(); });
+            if (track.readyState === 'ended') throw new Error('Microphone disconnected');
+        }
+        const ctx = take.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        take.analyser = ctx.createAnalyser();
+        take.analyser.fftSize = 64;
+        take.source = ctx.createMediaStreamSource(stream);
+        take.source.connect(take.analyser);
+        if (take.live) await window.VTC.live.open(take.live, ctx, take.source);
+        if (starting(take) && ctx.state === 'suspended') await ctx.resume();
     }
 
-    function transcriptionErrorText(code, t) {
-        const statusMap = {
-            NO_SPEECH: t('status.NO_SPEECH'),
-            MIC_TOO_QUIET: t('status.MIC_TOO_QUIET'),
-            NO_API_KEY: t('status.NO_API_KEY'),
-            MODEL_UNAVAILABLE: t('status.MODEL_UNAVAILABLE'),
-            MODEL_NOT_DOWNLOADED: t('status.MODEL_NOT_DOWNLOADED'),
-            RATE_LIMIT: t('status.RATE_LIMIT'),
-            RATE_LIMITED: t('status.RATE_LIMIT'),
-            AUTH_ERROR: t('status.AUTH_ERROR')
+    function startClassic(take) {
+        const mimeType = window.VTC.audio.getRecorderMimeType();
+        const recorder = take.recorder = mimeType ? new MediaRecorder(take.stream, { mimeType }) : new MediaRecorder(take.stream);
+        take.chunks = [];
+        recorder.ondataavailable = event => {
+            if (current === take && event.data.size > 0) take.chunks.push(event.data);
         };
-        return statusMap[code] || t('status.ERROR');
+        recorder.onerror = () => {
+            if (current !== take) return;
+            window.api.prepareLocalRecording?.(false);
+            finish(take, { success: false, code: 'RECORDING_FAILED' });
+        };
+        recorder.onstop = async () => {
+            if (current !== take || take.submitted) return;
+            take.submitted = true;
+            if (take.phase === 'recording') drainClassic(take);
+            if (take.config.playFinishSound !== false) window.VTC.audio.playBeep(523, 0.1);
+            const result = await output.transcribe(take.config, take.chunks, mimeType || 'audio/webm');
+            finish(take, result);
+        };
+        recorder.start();
+        if (take.config.sttEngine === 'local') window.api.prepareLocalRecording?.(true);
+    }
+
+    // Audio can be flowing while main still resolves the model. A normal stop in this window
+    // must deliver the buffered blocks, while a stop before mic acquisition cancels the start.
+    async function activateMic(take) {
+        await openMic(take);
+        if (!starting(take)) return;
+        if (!take.live) startClassic(take);
+        setStatus('', 'REC');
+        phase(take, 'recording');
+        startVad(take);
+    }
+
+    async function startRecording({ caretTarget = false } = {}) {
+        if (current) {
+            if (caretTarget) window.api.caretMicStartFailed?.();
+            return;
+        }
+        const take = current = { phase: 'starting', caretTarget };
+        output.reset();
+        setStatus('busy', 'STARTING');
+        try {
+            const previous = window.VTC.settings.currentSttConfig;
+            const fetched = await window.api.getSttConfig().catch(() => null);
+            if (!starting(take)) return;
+            const latest = window.VTC.settings.currentSttConfig;
+            const config = take.config = previous === latest ? fetched : latest;
+            if (config && previous === latest) window.VTC.settings.currentSttConfig = config;
+            const problem = await preflight(config);
+            if (!starting(take)) return;
+            if (problem) {
+                if (caretTarget) window.api.caretMicStartFailed?.();
+                current = null;
+                setStatus('err', problem);
+                scheduleHide(2500);
+                window.VTC.settings.openSettings();
+                return;
+            }
+            window.VTC.vad?.stopSettingsMicPreview();
+            window.api.widgetRaise();
+            if (config.playFinishSound !== false) window.VTC.audio.playBeep(880, 0.08);
+            window.VTC.audio.micDeviceId = config.micDeviceId || '';
+            if (caretTarget || window.VTC.live.handlesStart(config)) {
+                take.live = window.VTC.live.begin(config, caretTarget, result => finish(take, result));
+            }
+            await Promise.all([activateMic(take), take.live?.ready]);
+            if (take.live && current === take && take.phase === 'recording') status.showLive(take.live.target);
+        } catch (error) {
+            if (current !== take || take.phase === 'draining') return;
+            if (caretTarget) window.api.caretMicStartFailed?.();
+            phase(take, 'draining');
+            release(take);
+            if (take.live) await window.VTC.live.end(take.live, true);
+            const code = typeof error?.code === 'string' ? error.code : 'MIC_UNAVAILABLE';
+            finish(take, { success: false, code });
+        }
+    }
+
+    function drainClassic(take) {
+        phase(take, 'draining');
+        release(take);
+        setStatus('busy', 'TRANSCRIBING');
+        micBtn?.classList.add('burst');
+        setTimeout(() => micBtn?.classList.remove('burst'), 560);
+        micContainer?.classList.remove('finish');
+        void micContainer?.offsetWidth;
+        micContainer?.classList.add('finish');
+    }
+
+    async function stopRecordingCore(cancel) {
+        const take = current;
+        if (!take || take.phase === 'draining') return;
+        if (starting(take)) {
+            cancel = true;
+            if (take.caretTarget) window.api.caretMicStartFailed?.();
+        }
+        if (take.live) {
+            phase(take, 'draining');
+            if (!cancel) await window.VTC.live.flushWorkletTail(take.live);
+            if (current !== take) return;
+            release(take);
+            const result = await window.VTC.live.end(take.live, cancel);
+            finish(take, result);
+            return;
+        }
+        const recorder = take.recorder;
+        if (recorder && recorder.state !== 'inactive') {
+            try { recorder.stop(); } catch { recorder.onerror(); return; }
+        }
+        if (cancel) {
+            if (recorder) window.api.prepareLocalRecording?.(false);
+            finish(take, { cancelled: true });
+        } else drainClassic(take);
     }
 
     async function retranscribeLast() {
-        if (!lastAudio || isRecording || isStartingRecording || micBtn?.classList.contains('transcribing')) return;
-        hideRetryButton();
-        const audio = lastAudio;
-        if (micBtn) micBtn.classList.add('transcribing');
-        if (micContainer) micContainer.classList.add('transcribing');
+        if (current || !output.lastAudio) return;
+        const take = current = { phase: 'draining' };
+        phase(take, 'draining');
         setStatus('busy', 'TRANSCRIBING');
-        window.VTC?.visualizer?.startVisualizer();
-        const t = window.VTC?.i18n?.t || ((k) => k);
-
-        let result;
         try {
-            const cfg = await window.api?.getSttConfig();
-            if (window.VTC?.settings) window.VTC.settings.currentSttConfig = cfg;
-            const uiLang = window.VTC?.i18n?.uiLang || 'en';
-            if (cfg?.sttEngine === 'local') {
-                if (!audio.pcm && audio.blob) {
-                    audio.pcm = await window.VTC?.audio?.audioBlobTo16kHzFloat32(audio.blob);
-                    lastAudio.pcm = audio.pcm;
-                }
-                result = await window.api?.transcribeAudio({
-                    engine: 'local',
-                    modelKey: cfg.localModelKey,
-                    pcm: audio.pcm.buffer,
-                    sampleRate: 16000,
-                    uiLanguage: uiLang
-                });
-            } else {
-                result = await window.api?.transcribeAudio({
-                    engine: 'gemini',
-                    arrayBuffer: await audio.blob.arrayBuffer(),
-                    mimeType: audio.mimeType,
-                    uiLanguage: uiLang
-                });
-            }
-        } catch (error) {
-            result = { success: false, code: 'TRANSCRIPTION_ERROR', error: String(error) };
+            take.config = await window.api.getSttConfig();
+            finish(take, await output.transcribe(take.config));
+        } catch {
+            finish(take, { success: false, code: 'TRANSCRIPTION_ERROR' });
         }
-
-        if (micBtn) micBtn.classList.remove('transcribing');
-        if (micContainer) micContainer.classList.remove('transcribing');
-
-        if (result && result.success) {
-            if (micBtn) {
-                micBtn.classList.remove('show-error');
-                micBtn.classList.add('show-check');
-                setTimeout(() => micBtn?.classList.remove('show-check'), 1400);
-            }
-            clearFallbackStatus();
-            log(`[render] transcribe OK | engine: ${window.VTC?.settings?.currentSttConfig?.sttEngine || '?'}`);
-            setStatus('done', result?.typed ? '✓ TYPED' : '✓ COPIED');
-            setTimeout(hideStatus, 1600);
-            const activeCfg = window.VTC?.settings?.currentSttConfig;
-            if (!activeCfg || activeCfg.playFinishSound !== false) window.VTC?.audio?.playFinishChime();
-        } else {
-            const code = result?.code || 'ERROR';
-            log(`[render] transcribe FAIL(retry) | code: ${code} | err: ${result?.error || ''} | engine: ${window.VTC?.settings?.currentSttConfig?.sttEngine || '?'}`);
-            setStatus('err', transcriptionErrorText(code, t));
-            window.VTC?.audio?.triggerErrorState();
-            if (isRetryableFailure(code)) {
-                showRetryButton();
-            } else {
-                lastAudio = null;
-            }
-        }
-        refreshRetranscribeBtn();
     }
 
-    if (cancelBtn) cancelBtn.addEventListener('click', cancelRecording);
-    if (retryBtn) retryBtn.addEventListener('click', () => retranscribeLast());
-    if (retranscribeBtn) {
-        retranscribeBtn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            retranscribeBtn.style.display = 'none';
-            await retranscribeLast();
-        });
+    const stopRecording = () => stopRecordingCore(false);
+    const cancelRecording = () => stopRecordingCore(true);
+    function toggleRecording() {
+        if (current) stopRecording();
+        else startRecording();
     }
+
+    document.getElementById('cancel-btn')?.addEventListener('click', cancelRecording);
+    window.api?.on('caret-dictation', ({ action }) => {
+        if (action === 'start') startRecording({ caretTarget: true });
+        else if (current?.caretTarget && action === 'stop') stopRecording();
+        else if (current?.caretTarget && action === 'cancel') cancelRecording();
+    });
 
     window.VTC.recording = {
-        startRecording,
-        stopRecording,
-        cancelRecording,
-        retranscribeLast,
-        setStatus,
-        hideStatus,
-        setFallbackStatus,
-        clearFallbackStatus,
-        showRetryButton,
-        hideRetryButton,
-        refreshRetranscribeBtn,
-        processVadFrame,
-        log,
-        get isRecording() { return isRecording || window.VTC?.live?.isActive === true; },
-        get isStartingRecording() { return isStartingRecording; },
-        get analyser() { return analyser || window.VTC?.live?.analyser || null; },
-        get lastAudio() { return lastAudio; }
+        startRecording, stopRecording, cancelRecording, toggleRecording, retranscribeLast,
+        setStatus, hideStatus, log, processVadFrame,
+        setFallbackStatus(message) { setStatus('busy', message); scheduleHide(8000); },
+        clearFallbackStatus: status.clearTimer,
+        get isRecording() { return current?.phase === 'recording'; },
+        get isStartingRecording() { return current?.phase === 'starting'; },
+        get isBusy() { return !!current; },
+        get analyser() { return current?.analyser || null; },
+        get lastAudio() { return output.lastAudio; }
     };
 })();

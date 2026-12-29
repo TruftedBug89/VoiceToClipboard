@@ -28,7 +28,7 @@ flowchart LR
 ### Main Process (`src/main/`)
 | Module | Responsibility |
 | :--- | :--- |
-| [`src/main/config-store.js`](../src/main/config-store.js) | Config loading, disk debounce queue, user data path resolution, and legacy migration. |
+| [`src/main/config-store.js`](../src/main/config-store.js) | Config loading, disk debounce queue, user data path resolution, and legacy migration. Settings snapshots reread the cached config after model checks so delayed replies preserve the latest Live choice and match the selected model. |
 | [`src/main/history-store.js`](../src/main/history-store.js) | Atomic serialized history store, query filtering, delete/clear, and multi-format export (JSON/CSV/TXT). |
 | [`src/main/recordings-store.js`](../src/main/recordings-store.js) | Audio payload measurement, disk saving (`recording_*.wav` or `.webm`), and Explorer open action. |
 | [`src/main/gemini-access.js`](../src/main/gemini-access.js) | Resolves the active source and protects new overrides with Electron safeStorage. |
@@ -68,8 +68,10 @@ flowchart LR
 | [`src/renderer/settings-panels.js`](../src/renderer/settings-panels.js) | Section navigation, Gemini source status and explicit save or removal. |
 | [`src/renderer/model-picker.js`](../src/renderer/model-picker.js) | Searchable offline model dialog, language filters and speech hint selector. |
 | [`src/renderer/settings-ui.js`](../src/renderer/settings-ui.js) | Model selection, download progress with ETA, sliders, theme swatches, and history UI. |
-| [`src/renderer/recording.js`](../src/renderer/recording.js) | Recording state machine (start, stop, cancel), VAD silence watchdog, transcription dispatch, and Transcribe Again retry. |
-| [`src/renderer/live.js`](../src/renderer/live.js) | Continuous mic capture for live dictation via `AudioWorkletNode` (with `ScriptProcessorNode` fallback), streaming 16 kHz audio and displaying a readable committed+draft caption pill. |
+| [`src/renderer/recording.js`](../src/renderer/recording.js) | Owns one recording through startup, capture and finalization. Routes the widget, hotkey, input pill and retry actions, samples the silence watchdog and releases the mic. |
+| [`src/renderer/recording-output.js`](../src/renderer/recording-output.js) | Converts classic recordings for the selected engine, retains retry audio and presents results from both modes. |
+| [`src/renderer/recording-status.js`](../src/renderer/recording-status.js) | Shared status badge, expiry timer and committed and draft Live captions. |
+| [`src/renderer/live.js`](../src/renderer/live.js) | Streams 16 kHz audio via `AudioWorkletNode` or `ScriptProcessorNode`, queues blocks until main confirms the session, and flushes the tail before stop. |
 | [`src/renderer/live-worklet.js`](../src/renderer/live-worklet.js) | Off-main-thread `AudioWorkletProcessor` batching ~27 ms capture chunks with tail flush on stop. |
 | [`src/renderer/live-downsampler.js`](../src/renderer/live-downsampler.js) | Pure streaming Float32 downsampler from mic sample rate to 16 kHz with carry state and averaging low-pass. |
 | [`src/renderer/live-setting.js`](../src/renderer/live-setting.js) | Settings toggle for live dictation backed by `set-live-dictation` and synced with the tray menu. |
@@ -112,10 +114,10 @@ flowchart LR
 | `remove-api-key` | Invoke | none | Settings only. Removes saved entries and resumes environment lookup. |
 | `prepare-local-recording` | Send | Boolean | Widget only. True queues a verified model load during recording. False releases the model after cancellation. |
 | `transcribe-audio` | Invoke | `{ engine, modelKey, pcm, arrayBuffer, mimeType, uiLanguage }` | Returns `{ success: true, text, model, typed }` or error. |
-| `live-begin` | Invoke | `{ engine?, uiLanguage? }` | Widget only. Captures focus target, prepares model if local, starts a live session, returns `{ ok, sessionId, target }` or error code. |
+| `live-begin` | Invoke | `{ engine?, uiLanguage?, caretTarget? }` | Widget only. Captures focus target, prepares model if local, starts a live session, returns `{ ok, sessionId, target }` or error code. |
 | `live-audio` | Send | `(sessionId, ArrayBuffer, level)` | Widget only. Streams bounded 16 kHz Float32 PCM blocks with smoothed volume level into the active live session. |
 | `live-end` | Invoke | `(sessionId, cancel?)` | Widget only. Flushes remaining audio, runs final recovery pass if needed, delivers held text, saves history/recording, returns session summary. |
-| `set-live-dictation` | Invoke | `enabled: boolean` | Widget or Settings. Persists `liveDictation` (default `true`) and broadcasts updated settings plus tray state. |
+| `set-live-dictation` | Invoke | `enabled: boolean` | Widget or Settings. Saves `liveDictation` (default `true`), updates both windows and the tray, and returns `{ success, liveDictation }`. Rejects invalid senders, non-booleans or failed saves with `{ success: false }`. |
 | `set-two-pass-settings` | Invoke | `{ twoPassEnabled?, refineModelKey?, refinePolishGemini?, refineLanguage? }` | Widget or Settings. Validates and saves hybrid two-pass refinement settings, broadcasts updates, returns settings plus effective refine status. |
 | `get-refine-status` | Invoke | none | Widget or Settings. Returns `{ effectiveModelKey, installedKeys, hasGeminiKey }` (boolean only, never key material). |
 | `get-hotkey` | Invoke | none | Returns formatted hotkey string. |
@@ -154,3 +156,17 @@ flowchart LR
 | `caret-mic-style` | `{ ...options, palette, labels }` | Sent to the input pill window with resolved palette, layout/motion options, and localized aria/tooltip labels. |
 | `update-status` | updater state | Broadcasts opt-in GitHub updater progress, verification, and availability to widget and Settings windows. |
 | `bubble-set-text` | `{ text, key, keyLabel, title, style }` | Bubble window: clipped transcript + theme + paste key. |
+
+### Recording and Live mode changes
+
+The widget reserves the recorder before reading settings. Each widget or hotkey start reads the selected mode once. Switching Live during capture changes the next recording. The experimental input pill continues to request a targeted Live session and uses the same recorder guard.
+
+A second toggle before the microphone is ready cancels startup. Once audio is flowing, Stop keeps any queued audio even if `live-begin` is still pending. Cancel discards it. Callbacks from an older recording can only release their own resources. Starting a new recording clears the previous classic retry and badge timer.
+
+Run `node --test tests/recording-lifecycle.test.js tests/live-transport.test.js tests/live-setting.test.js` for deterministic renderer and IPC tests. Run `node scripts/run-tests.js`, `node scripts/check-js.js` and `node scripts/check-i18n.js` for the project checks. Build with `npm run build`.
+
+Run `npm run test:settings` for the hidden Electron settings and widget tests.
+[`smoke-settings.js`](../scripts/smoke-settings.js) checks repeated switch clicks and tray broadcasts.
+[`smoke-dictation.js`](../scripts/smoke-dictation.js) changes modes during capture, sends the hotkey event to stop and start each recording, and checks audio delivery and track shutdown.
+It routes a synthetic oscillator into a media stream, denies microphone access, and uses in-memory transcription handlers.
+Run `node --test tests/live-snapshot.test.js` to check delayed model status replies independently.
