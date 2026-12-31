@@ -116,6 +116,14 @@ async function check() {
     assert.equal(pickerOrder.sorted, true, 'Models must be sorted smallest to largest: ' + pickerOrder.sizes);
     assert.equal(pickerOrder.hasAllRam, true, 'Every model row must show RAM usage');
     await click('[data-filter=es]');
+    assert.equal(await run("!!document.querySelector('[data-tier=tinyasr-es]')"), true);
+    assert.equal(await run("!!document.querySelector('[data-tier=tinyasr-en]')"), false);
+    await click('[data-tier=tinyasr-es]');
+    await waitForUi("VTC.settings.currentSttConfig.localTier === 'tinyasr-es'");
+    assert.equal(config.localTier, 'tinyasr-es');
+    assert.equal(await run("document.getElementById('speech-language-row').hidden"), true);
+    await click('#model-dropdown-btn');
+    await click('[data-filter=es]');
     assert.equal(await run("!!document.querySelector('[data-tier=moonshine]')"), false);
     await run("const q = document.getElementById('picker-query'); q.value = 'Canary'; q.dispatchEvent(new Event('input'))");
     assert.equal(await run("document.querySelectorAll('.model-option').length"), 1);

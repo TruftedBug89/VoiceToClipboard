@@ -549,7 +549,7 @@ input[type=range] { accent-color: var(--accent); min-height: 28px; }
 @media (max-width: 670px) {
     .settings-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid var(--line); flex-direction: unset; }
     .settings-nav button { justify-content: center; text-align: center; font-size: 11.5px; padding: 7px 4px; gap: 5px; min-width: 0; flex: unset; }
-    .settings-nav button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-nav button span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 490px) {
     .settings-nav { gap: 2px; }

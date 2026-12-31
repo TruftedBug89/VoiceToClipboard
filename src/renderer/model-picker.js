@@ -8,6 +8,7 @@ window.VTC.modelPicker = (() => {
     const t = (key, vars, fallback) => window.VTC.i18n.t(key, vars, fallback);
     // Language filters mirror the three dictation languages offered by the app.
     const coverage = {
+        'tinyasr-en': ['en'], 'tinyasr-es': ['es'], 'tinyasr-zh': ['zh'],
         moonshine: ['en'], tiny: ['en'],
         mini: ['en', 'es'], parakeet: ['en', 'es'], canary: ['en', 'es'],
         'zh-light': ['zh', 'en'], 'zh-big': ['zh', 'en'], 'x-asr': ['zh', 'en']

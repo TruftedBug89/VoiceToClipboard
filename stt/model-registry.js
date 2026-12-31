@@ -2,6 +2,7 @@
 //
 // Archive digests pin the exact upstream downloads. Keep legacy keys stable.
 const entries = {
+ ...require('./tinyasr-models'),
  'moonshine-en': {
  key: 'moonshine-en',
  tier: 'moonshine',

@@ -1,6 +1,6 @@
 {
   "name": "voicetoclipboard",
-  "version": "5.6.0",
+  "version": "5.7.0",
   "description": "Windows dictation widget with offline speech recognition, optional Gemini transcription and clipboard or direct text output.",
   "main": "main.js",
   "author": "TruftedBug89",
@@ -71,6 +71,7 @@
       "artifactName": "${productName}-${version}-Setup.${ext}"
     },
     "asarUnpack": [
+      "stt/tinyasr-worker.js",
       "node_modules/sherpa-onnx-win-x64/**/*",
       "node_modules/koffi/**/*",
       "node_modules/uiohook-napi/**/*"

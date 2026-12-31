@@ -1,10 +1,18 @@
 # Choosing an offline model
 
-Updated December 12, 2026 for VoiceToClipboard 5.3.0 on Windows x64.
+Updated for VoiceToClipboard 5.7.0 on Windows x64.
 
-## Choosing a model in 5.3
+## Choosing a model
 
-Open **Settings → Transcription → Change** to filter by language or installed status. The active model comes first. The list shows compressed [release archive](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) sizes in MiB. Extracted size and working memory differ. Model files download only when requested.
+Open **Settings → Transcription → Change** to filter by language or installed status. Models are sorted by download size. Extracted size and working memory differ. Model files download only when requested.
+
+### Telegram TinyASR
+
+Select one language per download. English takes about 35 MiB, Spanish 33 MiB and Mandarin 38 MiB. Each includes the offline speech detector and WebAssembly runtime. The interface language does not change the selected speech language. No Telegram account is required. See the [model card](https://huggingface.co/TelegramMessenger/TinyASR) and [pinned runtime](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84).
+
+Short synthetic speech tests on Windows covered all three languages. Real microphones, accents and background noise can produce different results. Live uses tentative captions and finalizes each phrase on a pause or stop. FastConformer remains the suggested option for switching between English and Spanish.
+
+### Other models
 
 | Model | Evidence and decision |
 | --- | --- |
@@ -20,7 +28,7 @@ WER measures word error rate and CER measures character error rate. Lower is bet
 Gemini is opt-in. The [Transcribe 1 API](https://aistudio.google.com/docs/transcribe) uses verbatim mode with interaction storage disabled. This flag controls [interaction storage](https://aistudio.google.com/docs/interactions-overview#data-storage-retention). Google service terms and data processing rules still apply. The other three Google choices use the existing Flash prompt. Empty speech results stop the chain.
 
 
-**For a laptop with English and Spanish**, try FastConformer first. It has the smallest archive in the catalog. Try Parakeet v3 if punctuation or Spanish recognition matters more than memory. Keep the same short recording and use **Re-transcribe** after switching models to compare them.
+**For a laptop with English and Spanish**, try FastConformer first. Try Parakeet v3 if punctuation or Spanish recognition matters more than memory. Keep the same short recording and use **Re-transcribe** after switching models to compare them.
 
 **For Mandarin and English**, start with SenseVoice. It chooses the language from the audio, independently of the interface. FireRedASR2 is a larger option. English-only Zipformer cannot transcribe Spanish. Whisper uses a concrete language hint from the interface.
 

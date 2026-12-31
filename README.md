@@ -8,7 +8,7 @@
 
 **[Download for Windows x64](https://github.com/TruftedBug89/VoiceToClipboard/releases/latest)** · [Model guide and CPU tests](docs/MODELS.md) · [Report a bug](https://github.com/TruftedBug89/VoiceToClipboard/issues/new)
 
-The installer creates Start menu and desktop shortcuts. The portable executable runs without installation. Check the release tag for the features in your download. This page describes the 5.2.0 source tree.
+The installer creates Start menu and desktop shortcuts. The portable executable runs without installation. To update a portable copy, close it and run the new executable from the same folder so it uses the existing `data` directory.
 
 In **Appearance**, turn on **Full motion** to animate at the display refresh rate even when Windows requests reduced motion. Leave it off to follow Windows. To measure canvas paints with simulated audio, run `npm run test:settings -- --frames`. The portable app also accepts `--smooth-motion` to enable and remember this preference.
 
@@ -28,6 +28,7 @@ Drag the microphone to move it. Use the tray menu to reset its position. Setting
 | For | Start with | Download |
 | --- | --- | ---: |
 | English and Spanish on a laptop | FastConformer INT8 | 102 MiB |
+| Compact offline dictation with punctuation in one language | Telegram TinyASR (English, Spanish or Mandarin) | 33–38 MiB each |
 | Punctuation and capitalization across 25 European languages | Parakeet TDT 0.6B v3 | 465 MiB |
 | Mandarin, Cantonese, English, Japanese or Korean | SenseVoice | 158 MiB |
 | Mandarin and English with more memory available | FireRedASR2 CTC | 496 MiB |
@@ -39,6 +40,8 @@ Drag the microphone to move it. Use the tray menu to reset its position. Setting
 | Dictation with a preferred language | Whisper Small or Turbo | 610 or 538 MiB |
 
 Choose **Change** to search by task or model, filter by language, or see installed models. Download sizes are approximate. Choose the spoken language for Canary or Whisper independently of the interface. Whisper can also follow the interface language. For several short recordings in a row, turn off **Release memory after dictation** to keep the model ready for 20 seconds.
+
+To try [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), open **Settings → Transcription → Local → Change**, search for **TinyASR**, select the spoken language and download the pack. Live captions are drafts until a pause or stop. For automatic English and Spanish switching, keep FastConformer.
 
 Local transcription works offline after the initial download. Models are downloaded separately and verified against pinned checksums. Their publishers set the license terms.
 

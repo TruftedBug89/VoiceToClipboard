@@ -11,9 +11,10 @@ const { phraseChunks } = require('../stt/phrase-chunks');
 const { extractArchive, findModelRoot } = require('../stt/model-cache');
 const { requestTranscript } = require('../src/main/gemini-transcription');
 
-test('all CPU recognizers reference only files in their installation manifest', () => {
+test('Sherpa recognizers reference only files in their installation manifest', () => {
     const root = path.resolve('fixture-model');
     for (const model of Object.values(MODEL_REGISTRY)) {
+        if (model.backend === 'tinyasr') continue;
         const { modelConfig } = recognizerConfig(model, root, 'es');
         assert.equal(modelConfig.provider, 'cpu');
         assert.equal(validateSttConfig({ localTier: model.tier }).localModelKey, model.key);

@@ -3,9 +3,9 @@ const test = require('node:test');
 const { MODEL_REGISTRY, getModel, getModelKey } = require('../stt/model-registry');
 const { sanitizeErrorMessage } = require('../stt/error-sanitizer');
 
-test('registry has eleven offline models with licenses and urls', () => {
+test('registry has fourteen offline models with licenses and urls', () => {
     const keys = Object.keys(MODEL_REGISTRY);
-    assert.equal(keys.length, 11);
+    assert.equal(keys.length, 14);
     for (const k of keys) {
         const m = MODEL_REGISTRY[k];
         const src = JSON.stringify(m);

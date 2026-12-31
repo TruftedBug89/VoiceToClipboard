@@ -159,10 +159,11 @@ test('defaults a fresh config to the LOCAL engine and finish-sound on', () => {
     assert.equal(migrated.localLanguage, 'auto');
 });
 
-test('registry contains the eleven offline models with pinned archives', () => {
+test('registry contains the offline models with pinned downloads', () => {
     assert.deepEqual(Object.keys(MODEL_REGISTRY).sort(), [
         'big-multilingual', 'canary-180m', 'mini-multilingual', 'moonshine-en', 'omni-multilingual',
-        'parakeet-v3', 'rumble-2-flash', 'tiny-multilingual', 'x-asr-zh-en', 'zh-en-big', 'zh-en-light'
+        'parakeet-v3', 'rumble-2-flash', 'tiny-multilingual', 'tinyasr-en', 'tinyasr-es',
+        'tinyasr-zh', 'x-asr-zh-en', 'zh-en-big', 'zh-en-light'
     ]);
     assert.equal(getModel('omni-multilingual').backend, 'whisper');
     assert.equal(getModel('big-multilingual').backend, 'whisper');

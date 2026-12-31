@@ -117,7 +117,7 @@ function extractWithBsdtar(tarExe, archivePath, destination, archiveType, expect
  });
 }
 
-function downloadFile(url, destination, onProgress, redirectCount = 0, abortSignal = null, inFlightHasher = null) {
+function downloadFile(url, destination, onProgress, redirectCount = 0, abortSignal = null, inFlightHasher = null, timeoutMs = 25000) {
  // HTTPS-only: model archives are consumed by native code, so a cleartext
  // download (or an https→http redirect) would be a supply-chain risk.
  // The recursive redirect handling below re-enters this function, so any
@@ -172,7 +172,7 @@ function downloadFile(url, destination, onProgress, redirectCount = 0, abortSign
  try {
  if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
  const targetUrl = new URL(response.headers.location, url).toString();
- downloadFile(targetUrl, destination, onProgress, redirectCount + 1, abortSignal, inFlightHasher).then(resolve, cleanupAndReject);
+ downloadFile(targetUrl, destination, onProgress, redirectCount + 1, abortSignal, inFlightHasher, timeoutMs).then(resolve, cleanupAndReject);
  } catch (e) {
  cleanupAndReject(e);
  }
@@ -216,7 +216,7 @@ function downloadFile(url, destination, onProgress, redirectCount = 0, abortSign
  });
  response.pipe(output);
  });
- request.setTimeout(25000, () => {
+ request.setTimeout(timeoutMs, () => {
  request.destroy(new Error('Model download timed out.'));
  });
  request.on('error', cleanupAndReject);
@@ -552,6 +552,8 @@ class ModelCache {
  const manifest = await this.getManifest(modelKey);
  if (!manifest || manifest.modelKey !== model.key) return false;
 
+ if (model.archiveType === 'files' && model.expectedFiles.some(file =>
+ manifest.fileHashes?.[file] !== model.fileHashes[file])) return false;
  const statMap = {};
  for (const file of model.expectedFiles) {
  const filePath = path.join(installedPath, file);
@@ -568,7 +570,7 @@ class ModelCache {
  return true;
  }
 
- const expectedHashes = manifest.fileHashes || model.fileHashes;
+ const expectedHashes = model.archiveType === 'files' ? model.fileHashes : manifest.fileHashes || model.fileHashes;
  if (!expectedHashes) return false;
  const actualHashes = {};
  for (const file of model.expectedFiles) {
@@ -638,6 +640,10 @@ class ModelCache {
  try {
  checkAbort();
  onProgress?.({ status: 'initiate', file: model.archiveName });
+ if (model.archiveType === 'files') {
+ await this._downloadMirror(model, extractedDir, onProgress, abortSignal);
+ checkAbort();
+ } else {
  try {
  const inFlightHasher = crypto.createHash('sha256');
  await downloadFile(model.downloadUrl, archivePath, data => onProgress?.({
@@ -668,6 +674,7 @@ class ModelCache {
  if (await pathExists(archivePath)) await fsp.rm(archivePath, { force: true });
  await this._downloadMirror(model, extractedDir, onProgress, abortSignal);
  checkAbort();
+ }
  }
  const installedRoot = findModelRoot(extractedDir, model.expectedFiles);
  if (!installedRoot) throw new Error('Downloaded model is missing required files.');
@@ -739,7 +746,7 @@ class ModelCache {
  for (const file of model.expectedFiles) {
  if (abortSignal?.aborted) throw new Error('Download cancelled.');
  const url = `${base}/${encodePath(file)}`;
- const size = await headRemoteSize(url, 0, abortSignal);
+ const size = model.fileSizes?.[file] || await headRemoteSize(url, 0, abortSignal);
  sizes[file] = size;
  totalBytes += size;
  }
@@ -755,7 +762,7 @@ class ModelCache {
  file: model.archiveName || file,
  loaded: completedBytes + data.loaded,
  total: fileTotal
- }), 0, abortSignal);
+ }), 0, abortSignal, null, model.archiveType === 'files' ? 120000 : 25000);
  completedBytes += sizes[file] || (await fsp.stat(dest)).size;
  await verifyMirrorFile(model, file, dest);
  }

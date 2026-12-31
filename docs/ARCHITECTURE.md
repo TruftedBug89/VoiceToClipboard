@@ -101,7 +101,7 @@ flowchart LR
 | `skip-update-version` | Invoke | `version: string` | Settings only. Persists `skippedUpdateVersion` so startup checks stay quiet for that version. |
 | `open-update-release` | Invoke | none | Settings only. Opens the allowlisted GitHub release URL in the default browser. |
 | `set-auto-check-updates` | Invoke | `enabled: boolean` | Settings only. Toggles passive notify-only startup update checks. |
-| `get-model-catalog` | Invoke | none | Returns array of eleven offline models with status and sizes. |
+| `get-model-catalog` | Invoke | none | Returns available offline models with status and sizes. |
 | `download-local-model`| Invoke | `modelKey: string` | Downloads and verifies model archive atomically. |
 | `cancel-local-model-download` | Invoke | `modelKey?: string` | Cancels in-flight download stream. |
 | `remove-local-model` | Invoke | `modelKey: string` | Deletes local model files from disk. |
@@ -156,6 +156,12 @@ flowchart LR
 | `caret-mic-style` | `{ ...options, palette, labels }` | Sent to the input pill window with resolved palette, layout/motion options, and localized aria/tooltip labels. |
 | `update-status` | updater state | Broadcasts opt-in GitHub updater progress, verification, and availability to widget and Settings windows. |
 | `bubble-set-text` | `{ text, key, keyLabel, title, style }` | Bubble window: clipped transcript + theme + paste key. |
+
+### TinyASR
+
+`stt/tinyasr-models.js` pins the WebAssembly runtime, voice activity detector and language pack. The model cache downloads them only on request. `SttService` serializes preparation, inference and unloading across both backends. `stt/tinyasr-adapter.js` starts a worker outside app.asar. `stt/tinyasr-worker.js` verifies the actual bytes before loading them, decodes mono 16 kHz PCM in five-second blocks, and returns text through the existing output path. Live uses the existing draft policy. Unloading terminates the worker and releases its WebAssembly heap.
+
+Run `npm run verify` for offline tests and `npm run pack` for a Windows directory build.
 
 ### Recording and Live mode changes
 

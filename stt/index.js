@@ -19,6 +19,7 @@ class SttService {
  this.cache = new ModelCache(modelsDir);
  this.geminiTranscriber = geminiTranscriber;
  this._sherpa = null;
+ this._tiny = null;
  this.queue = Promise.resolve();
  this.activeDownloads = new Map();
  this.idleTimer = null;
@@ -40,6 +41,16 @@ class SttService {
  this._sherpa = new SherpaAdapter(this.cache);
  }
  return this._sherpa;
+ }
+
+ async adapterFor(modelKey) {
+ if (getModel(modelKey).backend === 'tinyasr') {
+ if (this._sherpa?.loaded) await this._sherpa.unload();
+ this._tiny ??= new (require('./tinyasr-adapter').TinyAsrAdapter)(this.cache);
+ return this._tiny;
+ }
+ if (this._tiny?.loaded) await this._tiny.unload();
+ return this.sherpa;
  }
 
  getModel(modelKey) {
@@ -157,6 +168,7 @@ class SttService {
  // them - same guarantee unloadAll() gives settings saves.
  const doUnload = async () => {
  if (this._sherpa?.loaded?.modelKey === modelKey) await this._sherpa.unload();
+ if (this._tiny?.loaded?.modelKey === modelKey) await this._tiny.unload();
  };
  this.queue = this.queue.then(doUnload, doUnload);
  await this.queue;
@@ -172,6 +184,7 @@ class SttService {
  // on every change, even mid-transcription).
  const doUnload = async () => {
  if (this._sherpa) await this._sherpa.unload();
+ if (this._tiny) await this._tiny.unload();
  };
  this.queue = this.queue.then(doUnload, doUnload);
  await this.queue;
@@ -191,7 +204,8 @@ class SttService {
  this.cancelIdleUnload();
  this.cancelPendingUnload();
  try {
- await this.sherpa.load(modelKey, uiLanguage);
+ const adapter = await this.adapterFor(modelKey);
+ await adapter.load(modelKey, uiLanguage);
  } finally {
  // Expire unused speculative loads, including abandoned recording sessions.
  this.scheduleIdleUnload(30000);
@@ -207,10 +221,11 @@ class SttService {
  const model = getModel(modelKey);
  if (!model.verified) throw new Error(model.unavailableReason || 'This model is not available.');
  // Live rolling previews skip redundant disk stats only after live-begin already verified this model.
- if (!skipVerify || this._sherpa?.loaded?.modelKey !== modelKey) {
+ const current = model.backend === 'tinyasr' ? this._tiny : this._sherpa;
+ if (!skipVerify || current?.loaded?.modelKey !== modelKey) {
  if (!(await this.cache.verifyInstalled(modelKey))) throw new Error('Model weights are not downloaded or failed integrity verification.');
  }
- const adapter = this.sherpa;
+ const adapter = await this.adapterFor(modelKey);
  try {
  return await adapter.transcribe(modelKey, pcm, sampleRate, { uiLanguage });
  } finally {
